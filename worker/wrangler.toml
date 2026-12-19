@@ -14,7 +14,7 @@ FREE_MODE = "1"                 # beta: full reports free; set "0" once Stripe i
 STRIPE_PAYMENT_LINK = ""        # e.g. https://buy.stripe.com/xxxx
 STRIPE_LINK_CARE = ""           # $12/mo subscription Payment Link (metadata plan=care)
 STRIPE_LINK_CARE_PLUS = ""      # $29/mo subscription Payment Link (metadata plan=care_plus)
-EMAIL_FROM = "Caretaker <care@spotty-connection.fun>"
+EMAIL_FROM = "Caretaker <care@mail.spotty-connection.fun>"  # Resend-verified domain
 STRIPE_PORTAL_LINK = ""         # Stripe customer portal login link (cancel/billing self-service)
 OPS_EMAIL = "dmzickus@wpi.edu"  # breaker alerts + daily digest
 DIGEST_HOUR_UTC = "13"          # 8am Eastern

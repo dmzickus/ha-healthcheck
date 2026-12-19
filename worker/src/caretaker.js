@@ -309,7 +309,7 @@ export async function sendEmail(env, to, subject, html, fetchImpl = fetch) {
   const r = await fetchImpl("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.EMAIL_FROM || "Caretaker <care@spotty-connection.fun>", to: [to], subject, html,
+    body: JSON.stringify({ from: env.EMAIL_FROM || "Caretaker <care@mail.spotty-connection.fun>", to: [to], subject, html,
       reply_to: env.BUILDS_EMAIL || "builds@spotty-connection.fun" }),
   });
   if (!r.ok) throw new Error(`resend ${r.status}: ${await r.text()}`);

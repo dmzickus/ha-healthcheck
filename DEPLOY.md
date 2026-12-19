@@ -6,10 +6,10 @@ digest email a day and an alert if anything trips.
 
 ## One-time setup
 
-### 1. Email (Resend + Cloudflare)
-1. Resend: add domain `spotty-connection.fun`, add the DNS records it shows in Cloudflare, wait for "Verified".
-2. Resend: create an API key (sending access only).
-3. Cloudflare → Email → Email Routing: enable, add your inbox as a destination, rule `builds@spotty-connection.fun` → your inbox.
+### 1. Email (done 2026-12-18)
+- Sending: Resend domain `mail.spotty-connection.fun` (verified); Caretaker sends as `care@mail.spotty-connection.fun`.
+- Receiving: Cloudflare Email Routing on, `builds@spotty-connection.fun` → dmzickus@wpi.edu. DMARC `p=none` at `_dmarc`.
+- Still needed: a Resend API key with sending access (Resend → API Keys), stored as the Worker secret `RESEND_API_KEY`.
 
 ### 2. Stripe
 1. Settings → Public details: set the terms URL `https://check.spotty-connection.fun/terms` and privacy URL `/privacy`.
@@ -19,7 +19,13 @@ digest email a day and an alert if anything trips.
 5. Developers → Webhooks → endpoint `https://check.spotty-connection.fun/api/stripe-webhook`, events:
    `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`. Copy the signing secret.
 
-### 3. Worker
+### 3. Worker (deploys from GitHub via Workers Builds)
+Cloudflare → Workers & Pages → Create → Import a repository → `dmzickus/ha-healthcheck`:
+root directory `worker`, build command `npm ci && npm test`, deploy command `npx wrangler deploy`.
+Every push to `main` then tests and deploys; a failing test blocks the deploy.
+Secrets go in the Worker's Settings → Variables and Secrets (type Secret).
+
+Manual alternative:
 Put the two Payment Links and the portal link in `worker/wrangler.toml` (`STRIPE_LINK_CARE`,
 `STRIPE_LINK_CARE_PLUS`, `STRIPE_PORTAL_LINK`), then on the machine with wrangler logged in:
 ```bash
