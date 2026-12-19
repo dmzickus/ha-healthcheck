@@ -38,6 +38,7 @@ Add `--send` to upload after reviewing. Delete the token afterwards (Profile > S
 - `ha_healthcheck/` add-on and collector (Python): `collect` > `redact` > `analyze` > `payload`
 - `worker/` Cloudflare Worker backend: landing page, `/api/submit`, Stripe webhook, Claude-written report at `/r/<id>`
 - `ha_healthcheck/healthcheck/radar_facts.py` + `radar_checks.py`: Update Radar facts and local YAML/dashboard checks (`radar_checks.py` is vendored from `dmzickus/update-radar`, edit there and copy)
+- `worker/src/radar.js`: "Safe to update?" section on every report (free, code-only). Port of update-radar's matching + verdict rules; reads the public `radar-bundle.json` from `RADAR_BUNDLE_URL` (cached 6 h in KV). Keep in sync with update-radar (`/tmp`-style parity check: same payload must give identical verdicts).
 - `tests/` fixtures (`fixture-radar.json` + `radar-config/` exercise the Update Radar section). Run `OUT_DIR=/tmp/o python3 -m healthcheck.main --fixture ../tests/fixture.json` in `ha_healthcheck/`, and `npm test` in `worker/`
 - `ha_healthcheck/healthcheck/caretaker.py` Caretaker planner, executor, weekly loop; `worker/src/caretaker.js` subscriptions, check-ins, approval emails
 

@@ -10,6 +10,8 @@
 
 import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
 
+import { verdicts, renderRadar } from "./radar.js";
+
 const TTL = 60 * 60 * 24 * 30; // keep reports 30 days
 const MAX_BODY = 256 * 1024;
 const SEV = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -200,12 +202,28 @@ export async function generate(id, env, fetchImpl = fetch) {
 }
 
 // ---------- pages ----------
+// Public release bundle from update-radar (release notes only), cached in KV for 6 hours.
+export async function radarBundle(env, fetchImpl = fetch) {
+  if (!env.RADAR_BUNDLE_URL) return null;
+  const cached = await env.REPORTS.get("radar:bundle");
+  if (cached) return JSON.parse(cached);
+  try {
+    const res = await fetchImpl(env.RADAR_BUNDLE_URL);
+    if (!res.ok) return null;
+    const b = await res.json();
+    await env.REPORTS.put("radar:bundle", JSON.stringify(b), { expirationTtl: 6 * 3600 });
+    return b;
+  } catch { return null; }
+}
+
 async function view(id, env) {
   const rec = JSON.parse((await env.REPORTS.get(`r:${id}`)) || "null");
   if (!rec) return html(page("Not found", "<p>This report doesn't exist or has expired.</p>"), 404);
   const s = summary(rec.analysis);
+  // Free part of every report: is it safe to update? (code-only verdicts, no AI)
+  const radar = rec.update_radar ? renderRadar(verdicts(rec.update_radar, await radarBundle(env)), esc) : "";
   const head = `<h1>Score ${s.score}/100</h1>
-    <p>${s.counts.critical + s.counts.high} to fix first · ${s.counts.medium} worth fixing · ${s.counts.low} housekeeping</p>`;
+    <p>${s.counts.critical + s.counts.high} to fix first · ${s.counts.medium} worth fixing · ${s.counts.low} housekeeping</p>${radar}`;
   if (rec.report) return html(page("Your Health Report", head + `<article>${markdown(rec.report)}</article>`));
   const top = `<h2>Top issues</h2><ul>${s.top.map((t) => `<li><b>${esc(t.severity)}</b> · ${esc(t.title)}</li>`).join("")}</ul>`;
   if (rec.paid) {

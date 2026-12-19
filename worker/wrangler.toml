@@ -15,6 +15,7 @@ STRIPE_LINK_CARE = ""           # $12/mo subscription Payment Link (metadata pla
 STRIPE_LINK_CARE_PLUS = ""      # $29/mo subscription Payment Link (metadata plan=care_plus)
 EMAIL_FROM = "Caretaker <care@spotty-connection.fun>"
 BUILDS_EMAIL = "builds@spotty-connection.fun"
+RADAR_BUNDLE_URL = ""           # update-radar's public bundle, e.g. https://update-radar.pages.dev/radar-bundle.json
 
 # Secrets (npx wrangler secret put NAME): ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
 
