@@ -12,6 +12,8 @@ import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
 import { scheduled as opsScheduled } from "./ops.js";
 
 import { verdicts, renderRadar, updatesPage } from "./radar.js";
+// Built-in copy of update-radar's site/radar-bundle.json (release-note data only); KV or URL copies win.
+import BUILTIN_BUNDLE from "./radar-bundle.js";
 
 const TTL = 60 * 60 * 24 * 30; // keep reports 30 days
 const MAX_BODY = 256 * 1024;
@@ -278,17 +280,17 @@ export async function generate(id, env, fetchImpl = fetch) {
 // ---------- pages ----------
 // Public release bundle from update-radar (release notes only), cached in KV for 6 hours.
 // KV key radar:bundle holds the bundle (written on each release, or cached from RADAR_BUNDLE_URL).
-export async function radarBundle(env, fetchImpl = fetch) {
+export async function radarBundle(env, fetchImpl = fetch, builtin = BUILTIN_BUNDLE) {
   const cached = await env.REPORTS.get("radar:bundle");
   if (cached) return JSON.parse(cached);
-  if (!env.RADAR_BUNDLE_URL) return null;
+  if (!env.RADAR_BUNDLE_URL) return builtin || null;
   try {
     const res = await fetchImpl(env.RADAR_BUNDLE_URL);
-    if (!res.ok) return null;
+    if (!res.ok) return builtin || null;
     const b = await res.json();
     await env.REPORTS.put("radar:bundle", JSON.stringify(b), { expirationTtl: 6 * 3600 });
     return b;
-  } catch { return null; }
+  } catch { return builtin || null; }
 }
 
 async function view(id, env) {

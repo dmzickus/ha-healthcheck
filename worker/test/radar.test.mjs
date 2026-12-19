@@ -79,7 +79,8 @@ test("radarBundle fetches once and caches", async () => {
   assert.equal(calls, 1);
   assert.equal((await radarBundle({ REPORTS: e.REPORTS }, f)).latest, "2026.12");  // KV copy wins
   const empty = { REPORTS: { get: async () => null, put: async () => {} } };
-  assert.equal(await radarBundle(empty, f), null);
+  assert.equal(await radarBundle(empty, f, null), null);
+  assert.ok((await radarBundle(empty, f)).versions["2026.12"]);   // built-in copy
 });
 
 test("/updates pages render from the KV bundle", async () => {

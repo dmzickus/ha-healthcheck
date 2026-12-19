@@ -36,6 +36,9 @@ npx wrangler secret put ADMIN_TOKEN        # 16+ random chars; keep it in your v
 npx wrangler deploy
 ```
 
+### Update Radar data
+The Worker ships a built-in copy of update-radar's `site/radar-bundle.json` as `worker/src/radar-bundle.js`, used when KV key `radar:bundle` is empty. To refresh after a new HA release: regenerate the file from update-radar (`export default <json>;`) and push; Workers Builds redeploys. A KV copy (`wrangler kv key put radar:bundle ... --binding REPORTS --remote`) overrides it without a deploy.
+
 ### 4. Smoke test (5 minutes)
 ```bash
 W=https://check.spotty-connection.fun; T='<ADMIN_TOKEN>'
