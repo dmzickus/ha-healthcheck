@@ -1,0 +1,309 @@
+"""Caretaker: weekly check, proposed fixes, apply only what the owner approves.
+
+Safety model
+- The add-on decides what *could* be fixed (plan). Only a small whitelist of action types exists.
+- Targets (entry ids, entity lists) stay on this machine. The server sees titles and action ids.
+- The server can only answer "approved" for an action id this add-on proposed. It can't add actions.
+- Before executing, the add-on collects fresh data and re-checks the action's precondition.
+- Every change is logged locally, with an undo for anything reversible.
+"""
+import hashlib
+import json
+import os
+import threading
+import time
+import traceback
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .payload import build
+from .redact import scrub
+
+DEAD_DAYS = 14          # unavailable this long before we offer to disable
+MAX_PER_ACTION = 50
+CHECK_EVERY = timedelta(days=7)
+POLL_EVERY = 15 * 60
+
+TYPES = {
+    "create_backup": {"risk": "none", "reversible": False},
+    "reload_integration": {"risk": "none", "reversible": False},
+    "remove_orphans": {"risk": "low", "reversible": False},
+    "disable_dead_entities": {"risk": "low", "reversible": True},
+}
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _aid(kind: str, target) -> str:
+    return hashlib.sha256(json.dumps([kind, target], sort_keys=True).encode()).hexdigest()[:12]
+
+
+def _act(kind, title, why, target):
+    return {"id": _aid(kind, target), "type": kind, "title": title, "why": why, "target": target, **TYPES[kind]}
+
+
+def _parse(ts):
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+# ---------- planning (pure) ----------
+def plan(raw: dict, now: datetime | None = None, seen: dict | None = None) -> list[dict]:
+    """seen: entity_id -> when Caretaker first saw it unavailable (survives HA restarts,
+    which reset last_changed). Without it, fall back to last_changed."""
+    now = now or _now()
+    acts = []
+    states = {s["entity_id"]: s for s in raw.get("states") or []}
+    entries = {e["entry_id"]: e for e in raw.get("config_entries") or []}
+    registry = raw.get("entity_registry") or []
+
+    # Backups: stale or missing -> make one now with the owner's automatic settings.
+    last = _parse((raw.get("backup_info") or {}).get("last_completed_automatic_backup") or "")
+    if raw.get("backup_info") is not None and (not last or now - last > timedelta(days=7)):
+        acts.append(_act("create_backup", "Make a backup now",
+                         "Your last automatic backup is missing or more than a week old.", {}))
+
+    # Integrations stuck retrying: a reload often clears it after a device comes back.
+    for eid, e in entries.items():
+        if e.get("state") in ("setup_retry", "setup_error"):
+            name = e.get("title") or e.get("domain")
+            acts.append(_act("reload_integration", f"Reload {name}",
+                             f"It's stuck in '{e['state']}'. A reload retries setup; nothing is deleted.",
+                             {"entry_id": eid, "name": name}))
+
+    # Orphans: the integration is gone, or it's loaded but no longer provides the entity
+    # ("Not provided" in the UI, restored: true). Skip entities of integrations that are still
+    # starting or retrying, since those are restored temporarily.
+    orphans = set()
+    for r in registry:
+        ce = r.get("config_entry_id")
+        if ce and ce not in entries:
+            orphans.add(r["entity_id"])
+    for eid, s in states.items():
+        if s.get("state") == "unavailable" and (s.get("attributes") or {}).get("restored"):
+            ce = next((r.get("config_entry_id") for r in registry if r["entity_id"] == eid), None)
+            if not ce or ce not in entries or entries[ce].get("state") == "loaded":
+                orphans.add(eid)
+    # Keep anything still used somewhere, and anything whose integration is logging problems
+    # (it may be about to come back).
+    refs = raw.get("references")
+    noisy = _noisy_domains(raw)
+    reg = {r["entity_id"]: r for r in registry}
+    def keep(e):
+        if refs is None and raw.get("_live"):
+            return True  # live run without a reference check: never offer removals
+        if (refs or {}).get(e):
+            return True
+        ce = (reg.get(e) or {}).get("config_entry_id")
+        return ce in entries and entries[ce].get("domain") in noisy
+    kept = sorted(e for e in orphans if keep(e))
+    orphans = sorted(e for e in orphans if e not in kept)[:MAX_PER_ACTION]
+    if orphans:
+        acts.append(_act("remove_orphans", f"Remove {len(orphans)} entities that no longer exist",
+                         "Their integration doesn't provide them anymore (shown as 'Not provided') and nothing uses them. "
+                         "If one comes back, Home Assistant re-adds it. Examples: " + ", ".join(orphans[:4])
+                         + (f". Kept {len(kept)} that are still used or whose integration is logging errors." if kept else ""),
+                         {"entity_ids": orphans}))
+
+    # Long-dead entities, grouped by integration. Disabling is reversible.
+    dead: dict[str, list[str]] = {}
+    for r in registry:
+        if r.get("disabled_by") or r.get("config_entry_id") not in entries:
+            continue
+        s = states.get(r["entity_id"])
+        if not s or s.get("state") != "unavailable":
+            continue
+        if (s.get("attributes") or {}).get("restored"):
+            continue  # handled as an orphan above
+        since = _parse((seen or {}).get(r["entity_id"]) or ("" if seen is not None else s.get("last_changed") or ""))
+        if since and now - since >= timedelta(days=DEAD_DAYS):
+            dead.setdefault(r["config_entry_id"], []).append(r["entity_id"])
+    for eid, ents in dead.items():
+        ents = sorted(ents)[:MAX_PER_ACTION]
+        name = entries[eid].get("title") or entries[eid].get("domain")
+        acts.append(_act("disable_dead_entities", f"Disable {len(ents)} dead entities from {name}",
+                         f"Unavailable for {DEAD_DAYS}+ days. Disabling hides them and stops polling; you can undo it. "
+                         "Examples: " + ", ".join(ents[:4]),
+                         {"entry_id": eid, "entity_ids": ents}))
+    return acts
+
+
+def _noisy_domains(raw: dict) -> set:
+    out = set()
+    for item in raw.get("system_log") or []:
+        src = item.get("source")
+        src = src[0] if isinstance(src, list) else src or ""
+        if "components/" in src:
+            out.add(src.split("components/")[1].split("/")[0])
+        out.update(item.get("integrations") or [])
+    return out
+
+
+def orphan_candidates(raw: dict) -> list[str]:
+    """Entities the planner would remove before reference/log checks."""
+    r = dict(raw, references={}, system_log=[])
+    return next((a["target"]["entity_ids"] for a in plan(r, seen={}) if a["type"] == "remove_orphans"), [])
+
+
+def public(a: dict) -> dict:
+    """What the server is allowed to see about an action."""
+    return scrub({k: a[k] for k in ("id", "type", "title", "why", "risk", "reversible")})
+
+
+# ---------- executing (writes) ----------
+def still_valid(a: dict, raw: dict, seen: dict | None = None) -> list[str] | bool:
+    """Re-check against fresh data. Returns the subset of targets still eligible (or True/False)."""
+    fresh = {x["id"]: x for x in plan(raw, seen=seen)}
+    if a["type"] in ("create_backup", "reload_integration"):
+        return a["id"] in fresh or any(x["type"] == a["type"] and x["target"] == a["target"] for x in fresh.values())
+    pool = {e for x in fresh.values() if x["type"] == a["type"] for e in x["target"]["entity_ids"]}
+    return [e for e in a["target"]["entity_ids"] if e in pool]
+
+
+def execute(a: dict, raw: dict, ws=None, post=None, seen: dict | None = None) -> dict:
+    if a["type"] not in TYPES:
+        return {"ok": False, "error": "unknown action type"}
+    if ws is None or post is None:
+        from .collect import rest_post, ws_command
+        ws, post = ws or ws_command, post or rest_post
+    ok = still_valid(a, raw, seen)
+    if not ok:
+        return {"ok": False, "error": "no longer needed"}
+    t, undo = a["type"], None
+    if t == "create_backup":
+        ws({"type": "backup/generate_with_automatic_settings"})
+        done = 1
+    elif t == "reload_integration":
+        post(f"/api/config/config_entries/entry/{a['target']['entry_id']}/reload")
+        done = 1
+    elif t == "remove_orphans":
+        for e in ok:
+            ws({"type": "config/entity_registry/remove", "entity_id": e})
+        done = len(ok)
+    else:  # disable_dead_entities
+        for e in ok:
+            ws({"type": "config/entity_registry/update", "entity_id": e, "disabled_by": "user"})
+        done, undo = len(ok), {"type": "enable_entities", "entity_ids": ok}
+    return {"ok": True, "changed": done, "undo": undo}
+
+
+def undo(u: dict, ws=None):
+    if ws is None:
+        from .collect import ws_command as ws
+    for e in u["entity_ids"]:
+        ws({"type": "config/entity_registry/update", "entity_id": e, "disabled_by": None})
+
+
+# ---------- state + server ----------
+STATE_FILE = Path(os.environ.get("CARETAKER_STATE", "/data/caretaker.json"))
+
+
+def load() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except Exception:
+        return {"last_check": None, "check_id": None, "actions": [], "log": []}
+
+
+def save(st: dict):
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    st["log"] = st["log"][-200:]
+    STATE_FILE.write_text(json.dumps(st, indent=2))
+
+
+def api(path: str, key: str, body=None):
+    from .send import server_url
+    req = urllib.request.Request(
+        server_url() + path, method="POST" if body is not None else "GET",
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "ha-healthcheck/0.2"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())
+
+
+LOCK = threading.Lock()
+
+
+def run_check(key: str | None, raw: dict | None = None) -> dict:
+    """Collect, plan, store locally, report findings + public actions to the server."""
+    if raw is None:
+        from .collect import collect, references
+        raw = collect()
+        raw["_live"] = True
+        try:
+            raw["references"] = references(orphan_candidates(raw))
+        except Exception:
+            traceback.print_exc()  # without references, keep() refuses all removals
+    with LOCK:
+        st = load()
+        payload = build(raw)
+        now = _now().isoformat(timespec="seconds")
+        unav = {x["entity_id"] for x in raw.get("states") or [] if x.get("state") == "unavailable"}
+        seen = {e: t for e, t in (st.get("seen") or {}).items() if e in unav}
+        seen.update({e: now for e in unav if e not in seen})
+        st["seen"] = seen
+        acts = plan(raw, seen=seen)
+        st.update(last_check=_now().isoformat(timespec="seconds"), actions=acts, score=payload["analysis"]["score"])
+        if key:
+            r = api("/api/caretaker/checkin", key, {**payload, "actions": [public(a) for a in acts]})
+            st["check_id"] = r.get("check_id")
+        save(st)
+        return st
+
+
+def apply(ids: list[str], key: str | None, source: str, raw: dict | None = None) -> list[dict]:
+    """Execute approved action ids. Ids not in our own plan are ignored."""
+    if raw is None:
+        from .collect import collect, references
+        raw = collect()
+        raw["_live"] = True
+        try:
+            raw["references"] = references(orphan_candidates(raw))
+        except Exception:
+            traceback.print_exc()
+    results = []
+    with LOCK:
+        st = load()
+        mine = {a["id"]: a for a in st["actions"]}
+        for aid in ids:
+            a = mine.get(aid)
+            if not a:
+                continue
+            try:
+                res = execute(a, raw, seen=st.get("seen"))
+            except Exception as e:
+                res = {"ok": False, "error": str(e)[:200]}
+            st["log"].append({"at": _now().isoformat(timespec="seconds"), "id": aid, "title": a["title"], "by": source, **res})
+            if res.get("ok"):
+                st["actions"] = [x for x in st["actions"] if x["id"] != aid]
+            results.append({"id": aid, "ok": res.get("ok", False), "changed": res.get("changed", 0), "error": res.get("error")})
+        save(st)
+    if key and st.get("check_id") and results:
+        try:
+            api("/api/caretaker/result", key, {"check_id": st["check_id"], "results": results})
+        except Exception:
+            traceback.print_exc()
+    return results
+
+
+def loop(key: str):
+    """Background thread: weekly check, poll approvals every 15 minutes."""
+    while True:
+        try:
+            st = load()
+            last = _parse(st.get("last_check") or "")
+            if not last or _now() - last >= CHECK_EVERY:
+                st = run_check(key)
+            if st.get("check_id") and st.get("actions"):
+                ok = api(f"/api/caretaker/approved?check={st['check_id']}", key).get("approved", [])
+                if ok:
+                    apply(ok, key, "email")
+        except Exception:
+            traceback.print_exc()
+        time.sleep(POLL_EVERY)

@@ -1,15 +1,16 @@
 name: HA Health Check
-version: "0.2.0"
+version: "0.3.0"
 slug: ha_healthcheck
-description: Read-only audit of your setup. Preview exactly what's sent before anything leaves your network.
+description: Health check for your setup, plus Caretaker weekly fixes you approve. Preview exactly what's sent first.
 url: https://github.com/dmzickus/ha-healthcheck
 arch:
   - aarch64
   - amd64
 init: false
 startup: application
-boot: manual
-# Read access to Core's API via the Supervisor proxy; no user token needed.
+boot: auto
+# Core API via the Supervisor proxy; no user token needed. The health check only reads.
+# Caretaker writes only for actions you approve (backup, reload, remove orphans, disable dead entities).
 homeassistant_api: true
 # Update Radar: list installed apps + OS type (read only), and read YAML/dashboards
 # locally for the breaking-change checks. Nothing from these files is sent except
@@ -25,6 +26,8 @@ panel_title: Health Check
 options:
   server_url: https://check.spotty-connection.fun
   run_on_start: false
+  caretaker_key: ""
 schema:
   server_url: url
   run_on_start: bool
+  caretaker_key: password?

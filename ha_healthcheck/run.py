@@ -1,6 +1,7 @@
-"""Add-on entry: read options, optionally run once (log only, nothing sent), start the ingress UI."""
+"""Add-on entry: read options, optionally run once (log only, nothing sent), start Caretaker (if subscribed) and the ingress UI."""
 import json
 import os
+import threading
 from pathlib import Path
 
 opts = {}
@@ -8,6 +9,7 @@ p = Path("/data/options.json")
 if p.exists():
     opts = json.loads(p.read_text())
     os.environ.setdefault("SERVER_URL", opts.get("server_url", ""))
+    os.environ.setdefault("CARETAKER_KEY", opts.get("caretaker_key") or "")
 
 if opts.get("run_on_start"):
     # Self-test: proves the add-on's API access works. Prints a summary to the log; sends nothing.
@@ -25,5 +27,9 @@ if opts.get("run_on_start"):
         print(f"[self-test] FAILED: {e!r}", flush=True)
 
 from healthcheck.web import serve  # noqa: E402
+
+if os.environ.get("CARETAKER_KEY"):
+    from healthcheck.caretaker import loop  # noqa: E402
+    threading.Thread(target=loop, args=(os.environ["CARETAKER_KEY"],), daemon=True).start()
 
 serve()

@@ -1,11 +1,12 @@
 """Collect read-only diagnostics from a Home Assistant instance.
 
-Uses one long-lived access token. Everything here is a read: no service calls,
-no config writes.
+collect() only reads. ws_command()/rest_post() write, and only Caretaker's executor
+uses them, for actions the add-on itself proposed and the owner approved.
 """
 import asyncio
 import json
 import os
+import re
 import urllib.request
 
 import websockets
@@ -96,6 +97,79 @@ def _yaml_config(config_dir: str | None):
         if os.path.isfile(p) and os.path.getsize(p) > 10:
             return True
     return False
+
+
+async def _ws_one(url: str, token: str, cmd: dict):
+    async with websockets.connect(url, max_size=16 * 1024 * 1024) as ws:
+        await ws.recv()
+        await ws.send(json.dumps({"type": "auth", "access_token": token}))
+        if json.loads(await ws.recv()).get("type") != "auth_ok":
+            raise RuntimeError("Home Assistant rejected the access token")
+        await ws.send(json.dumps({"id": 1, **cmd}))
+        while True:
+            msg = json.loads(await ws.recv())
+            if msg.get("id") == 1:
+                if not msg.get("success"):
+                    raise RuntimeError((msg.get("error") or {}).get("message", "command failed"))
+                return msg.get("result")
+
+
+async def _ws_many(url: str, token: str, cmds: list[dict]) -> list:
+    out = []
+    async with websockets.connect(url, max_size=64 * 1024 * 1024) as ws:
+        await ws.recv()
+        await ws.send(json.dumps({"type": "auth", "access_token": token}))
+        if json.loads(await ws.recv()).get("type") != "auth_ok":
+            raise RuntimeError("Home Assistant rejected the access token")
+        for i, cmd in enumerate(cmds, start=1):
+            await ws.send(json.dumps({"id": i, **cmd}))
+            while True:
+                msg = json.loads(await ws.recv())
+                if msg.get("id") == i:
+                    out.append(msg.get("result") if msg.get("success") else None)
+                    break
+    return out
+
+
+def references(entity_ids: list[str]) -> dict:
+    """Read-only: what still uses each entity (automations, scripts, scenes, groups/helpers, dashboards)."""
+    if not entity_ids:
+        return {}
+    _, ws, token = connection()
+    cmds = [{"type": "search/related", "item_type": "entity", "item_id": e} for e in entity_ids]
+    cmds += [{"type": "lovelace/dashboards/list"}]
+    res = asyncio.run(_ws_many(ws, token, cmds))
+    refs = {}
+    for e, r in zip(entity_ids, res):
+        used = [k for k in ("automation", "script", "scene", "group", "automation_blueprint") if (r or {}).get(k)]
+        if (r or {}).get("entity"):  # e.g. a min_max/group helper entity that lists it
+            used.append("helper")
+        if used:
+            refs[e] = used
+    dashes = [None] + [d.get("url_path") for d in (res[-1] or [])]
+    configs = asyncio.run(_ws_many(ws, token, [{"type": "lovelace/config", **({"url_path": u} if u else {})} for u in dashes]))
+    blob = json.dumps([c for c in configs if c])
+    for e in entity_ids:
+        if re.search(r"(?<![\w.])" + re.escape(e) + r"(?!\w)", blob):
+            refs.setdefault(e, []).append("dashboard")
+    return refs
+
+
+def ws_command(cmd: dict):
+    """One write command. Only Caretaker's executor calls this, for actions the owner approved."""
+    _, ws, token = connection()
+    return asyncio.run(_ws_one(ws, token, cmd))
+
+
+def rest_post(path: str, body: dict | None = None):
+    base, _, token = connection()
+    req = urllib.request.Request(
+        f"{base}{path}", data=json.dumps(body or {}).encode(), method="POST",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=60) as r:
+        txt = r.read().decode()
+    return json.loads(txt) if txt else None
 
 
 def collect() -> dict:

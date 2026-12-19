@@ -3,8 +3,12 @@
 // and writes the full report with Claude once paid (or in FREE_MODE).
 //
 // Bindings: KV namespace REPORTS
-// Secrets:  ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET
-// Vars:     STRIPE_PAYMENT_LINK, MODEL, FREE_MODE ("1" = skip payment, for beta)
+// Secrets:  ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
+// Vars:     STRIPE_PAYMENT_LINK, MODEL, FREE_MODE ("1" = skip payment, for beta),
+//           STRIPE_LINK_CARE, STRIPE_LINK_CARE_PLUS, EMAIL_FROM, BUILDS_EMAIL
+// Caretaker (subscriptions + approvals) lives in caretaker.js.
+
+import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
 
 const TTL = 60 * 60 * 24 * 30; // keep reports 30 days
 const MAX_BODY = 256 * 1024;
@@ -14,9 +18,11 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     try {
-      if (req.method === "GET" && url.pathname === "/") return html(landing());
+      if (req.method === "GET" && url.pathname === "/") return html(landing(env));
+      const care = await caretakerRoute(req, env, ctx, url);
+      if (care) return care;
       if (req.method === "POST" && url.pathname === "/api/submit") return await submit(req, env, ctx, url);
-      if (req.method === "POST" && url.pathname === "/api/stripe-webhook") return await webhook(req, env, ctx);
+      if (req.method === "POST" && url.pathname === "/api/stripe-webhook") return await webhook(req, env, ctx, url);
       const m = url.pathname.match(/^\/r\/([0-9a-f-]{36})$/);
       if (req.method === "GET" && m) return await view(m[1], env);
       return new Response("Not found", { status: 404 });
@@ -118,12 +124,13 @@ function checkoutUrl(env, id) {
 }
 
 // ---------- Stripe ----------
-async function webhook(req, env, ctx) {
+async function webhook(req, env, ctx, url) {
   const raw = await req.text();
   if (!(await verifyStripe(raw, req.headers.get("Stripe-Signature"), env.STRIPE_WEBHOOK_SECRET))) {
     return new Response("Bad signature", { status: 400 });
   }
   const evt = JSON.parse(raw);
+  if (await stripeEvent(evt, env, ctx, url.origin)) return json({ received: true });
   if (evt.type === "checkout.session.completed") {
     const id = evt.data?.object?.client_reference_id;
     const key = `r:${id}`;
@@ -210,7 +217,20 @@ async function view(id, env) {
   return html(page("Your Health Check", head + top + cta));
 }
 
-function landing() {
+function landing(env = {}) {
+  const builds = env.BUILDS_EMAIL || "builds@spotty-connection.fun";
+  const buy = (link, label) => link ? `<a class="btn" href="${esc(link)}">${label}</a>` : `<small>Opening soon</small>`;
+  const pricing = `<h2 id="pricing">Plans</h2>
+  <div class="plans">
+  <div class="plan"><h3>Health Check</h3><p class="price">One-time</p><p>Full report with step-by-step fixes.</p><small>Install the add-on and run a check.</small></div>
+  <div class="plan"><h3>${PLANS.care.name}</h3><p class="price">$${PLANS.care.price}/mo</p><p>Weekly check by email. One-tap fixes: backups, stuck integrations, leftover and dead entities. Nothing changes until you approve it.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
+  <div class="plan"><h3>${PLANS.care_plus.name}</h3><p class="price">$${PLANS.care_plus.price}/mo</p><p>Everything in Caretaker, plus one human fix a month for the things buttons can't fix.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
+  </div>
+  <p><b>Custom builds</b> (new automations, dashboards, ESP32 devices): email <a href="mailto:${builds}">${builds}</a> for a quote.</p>`;
+  return landingBase().replace("<!--pricing-->", pricing);
+}
+
+function landingBase() {
   return page("HA Health Check", `
   <h1>Find what's broken in your Home Assistant.</h1>
   <p>A read-only check that finds failing integrations, dead devices, broken automations, log spam and risky backups,
@@ -220,7 +240,7 @@ function landing() {
   <li>You see <b>exactly what will be sent</b> before anything leaves, and secrets, IPs, emails and locations are stripped first.</li>
   <li>The collector is <a href="https://github.com/dmzickus/ha-healthcheck">open source</a>. Read it before you run it.</li></ul>
   <h2>How it works</h2><ol><li>Add the repository and install the add-on.</li><li>Run the check and review the preview.</li>
-  <li>Get a free score and top issues. Unlock the full report with fixes.</li></ol>`);
+  <li>Get a free score and top issues. Unlock the full report with fixes.</li></ol><!--pricing-->`);
 }
 
 function page(title, body, refresh = false) {
@@ -229,6 +249,8 @@ ${refresh ? '<meta http-equiv="refresh" content="10">' : ""}<title>${esc(title)}
 body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#1d1d1f}
 a.btn{display:inline-block;background:#0b6bcb;color:#fff;padding:.7rem 1.2rem;border-radius:8px;text-decoration:none}
 code{background:#f5f5f7;padding:0 .3rem;border-radius:4px}h3{margin-bottom:.2rem}
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem}.plan{border:1px solid #ddd;border-radius:10px;padding:1rem}
+.price{font-size:1.4rem;font-weight:600;margin:.2rem 0}
 </style></head><body>${body}</body></html>`;
 }
 

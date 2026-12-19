@@ -30,6 +30,8 @@ pre{background:#f5f5f7;padding:1rem;border-radius:8px;max-height:420px;overflow:
   <button class="alt" onclick="location.href='basic'">Free offline report</button>
 </div>
 <div id="result"></div>
+<h2>Caretaker</h2>
+<div id="care"><p>Loading…</p></div>
 <script>
 const $=id=>document.getElementById(id);
 $('run').onclick=async()=>{ $('run').disabled=true; $('run').textContent='Checking…';
@@ -41,7 +43,23 @@ $('send').onclick=async()=>{ $('send').disabled=true; const r=await fetch('send'
   if(j.error){$('result').textContent='Error: '+j.error;$('send').disabled=false;return;}
   const a=document.createElement('a'); a.href=j.url; a.target='_blank'; a.textContent='Open your report →';
   $('result').innerHTML='<h3>Sent.</h3>'; $('result').appendChild(a); };
+async function care(){ const j=await (await fetch('caretaker')).json(); const c=$('care');
+  if(!j.enabled){c.innerHTML='<p class="note">Caretaker checks your setup every week and offers one-tap fixes ($12/mo). Subscribe at <a target="_blank" href="'+j.server+'/#pricing">'+j.server+'</a>, then paste your key in this add-on\'s Configuration tab.</p>';}
+  else c.innerHTML='<p>Last check: '+(j.last_check||'never')+(j.score!=null?' · score '+j.score:'')+' <button class="alt" id="cnow">Check now</button></p>';
+  const acts=j.actions||[]; let h=acts.length?'<h3>Proposed fixes</h3>':'<p>No fixes waiting.</p>';
+  acts.forEach(a=>{h+='<div class="note" style="margin:.5rem 0"><b>'+esc(a.title)+'</b><br>'+esc(a.why)+'<br><small>risk: '+a.risk+(a.reversible?' · can undo':' · permanent')+'</small><br><button data-a="'+a.id+'">Apply</button></div>';});
+  const log=(j.log||[]).slice(-8).reverse(); if(log.length){h+='<h3>Recent changes</h3><ul>';log.forEach((l,i)=>{h+='<li>'+esc(l.at)+' · '+esc(l.title)+' · '+(l.ok?'done ('+l.changed+')':'failed: '+esc(l.error||''))+(l.undo&&!l.undone?' <button class="alt" data-u="'+(j.log.length-1-i)+'">Undo</button>':'')+'</li>';});h+='</ul>';}
+  c.insertAdjacentHTML('beforeend',h);
+  c.querySelectorAll('[data-a]').forEach(b=>b.onclick=async()=>{b.disabled=true;b.textContent='Applying…';await fetch('care-apply',{method:'POST',body:JSON.stringify({ids:[b.dataset.a]})});care();});
+  c.querySelectorAll('[data-u]').forEach(b=>b.onclick=async()=>{b.disabled=true;await fetch('care-undo',{method:'POST',body:JSON.stringify({index:+b.dataset.u})});care();});
+  const n=$('cnow'); if(n) n.onclick=async()=>{n.disabled=true;n.textContent='Checking…';await fetch('care-check',{method:'POST'});care();}; }
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+care();
 </script></body></html>"""
+
+
+def care_key() -> str:
+    return os.environ.get("CARETAKER_KEY", "").strip()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -61,10 +79,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "download" and STATE["payload"]:
             self._send(200, json.dumps(STATE["payload"], indent=2).encode(), "application/json",
                        {"Content-Disposition": "attachment; filename=ha-healthcheck.json"})
+        elif path == "caretaker":
+            from . import caretaker as ct
+            st = ct.load()
+            self._json({"enabled": bool(care_key()), "server": server_url(), "last_check": st.get("last_check"),
+                        "score": st.get("score"), "actions": [ct.public(a) for a in st["actions"]], "log": st["log"]})
         elif path == "basic" and STATE["payload"]:
             self._send(200, basic_report(STATE["payload"]).encode(), "text/markdown; charset=utf-8")
         else:
             self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+
+    def _body(self) -> dict:
+        n = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
     def do_POST(self):
         path = self.path.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
@@ -77,6 +104,23 @@ class Handler(BaseHTTPRequestHandler):
                 if not STATE["payload"]:
                     return self._json({"error": "Run the check first"}, 400)
                 self._json(send(STATE["payload"]))
+            elif path == "care-check":
+                from . import caretaker as ct
+                ct.run_check(care_key())
+                self._json({"ok": True})
+            elif path == "care-apply":
+                from . import caretaker as ct
+                self._json({"results": ct.apply(self._body().get("ids", []), care_key(), "sidebar")})
+            elif path == "care-undo":
+                from . import caretaker as ct
+                with ct.LOCK:
+                    st = ct.load()
+                    entry = st["log"][int(self._body()["index"])]
+                    if entry.get("undo") and not entry.get("undone"):
+                        ct.undo(entry["undo"])
+                        entry["undone"] = True
+                        ct.save(st)
+                self._json({"ok": True})
             else:
                 self._json({"error": "not found"}, 404)
         except Exception as e:  # surface errors in the UI instead of a blank page

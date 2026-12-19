@@ -14,6 +14,17 @@ anything leaves. See [PRIVACY.md](PRIVACY.md).
 
 The add-on uses Home Assistant's own add-on API access, so there's no token to create.
 
+## Caretaker ($12/mo, Caretaker+ $29/mo)
+Weekly check plus one-tap fixes, approved by email or in the sidebar. Paste the key from your
+welcome email into the add-on's Configuration tab. Fix types: backup now, reload stuck integration,
+remove entities nothing uses anymore, disable long-dead entities (undoable). Caretaker+ adds one
+human fix a month. Custom builds: builds@spotty-connection.fun.
+
+How it stays safe: targets never leave the add-on, the server can only approve fix IDs the add-on
+proposed, every fix is re-checked right before it runs, removals skip anything referenced by an
+automation, script, scene, helper or dashboard (or whose integration is logging errors), and
+"dead" is measured by Caretaker's own first-seen time because restarts reset `last_changed`.
+
 ## Standalone (Container / Core installs)
 ```bash
 git clone https://github.com/dmzickus/ha-healthcheck && cd ha-healthcheck
@@ -28,6 +39,7 @@ Add `--send` to upload after reviewing. Delete the token afterwards (Profile > S
 - `worker/` Cloudflare Worker backend: landing page, `/api/submit`, Stripe webhook, Claude-written report at `/r/<id>`
 - `ha_healthcheck/healthcheck/radar_facts.py` + `radar_checks.py`: Update Radar facts and local YAML/dashboard checks (`radar_checks.py` is vendored from `dmzickus/update-radar`, edit there and copy)
 - `tests/` fixtures (`fixture-radar.json` + `radar-config/` exercise the Update Radar section). Run `OUT_DIR=/tmp/o python3 -m healthcheck.main --fixture ../tests/fixture.json` in `ha_healthcheck/`, and `npm test` in `worker/`
+- `ha_healthcheck/healthcheck/caretaker.py` Caretaker planner, executor, weekly loop; `worker/src/caretaker.js` subscriptions, check-ins, approval emails
 
 ## Deploying the backend
 ```bash
@@ -35,8 +47,11 @@ cd worker && npm install
 npx wrangler kv namespace create REPORTS      # put the id in wrangler.toml
 npx wrangler secret put ANTHROPIC_API_KEY
 npx wrangler secret put STRIPE_WEBHOOK_SECRET  # once Stripe is set up
+npx wrangler secret put RESEND_API_KEY         # Caretaker emails (verify spotty-connection.fun in Resend)
+npx wrangler secret put ADMIN_TOKEN            # lets you mint beta/comp keys: POST /api/admin/keys
 npx wrangler deploy
 ```
 Or connect the repo in the Cloudflare dashboard (Workers > Create > Import a repository, root `worker/`) so every push deploys.
 Stripe: create a Payment Link and set `STRIPE_PAYMENT_LINK`. Add a webhook to `https://check.spotty-connection.fun/api/stripe-webhook`
-for `checkout.session.completed`, then set `FREE_MODE = "0"`.
+for `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted`, then set `FREE_MODE = "0"`.
+Caretaker: two subscription Payment Links ($12 with metadata `plan=care`, $29 with `plan=care_plus`) in `STRIPE_LINK_CARE` / `STRIPE_LINK_CARE_PLUS`.

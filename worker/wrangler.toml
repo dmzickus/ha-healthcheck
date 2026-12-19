@@ -11,7 +11,11 @@ id = "d12d3f96d8424c3fb1e35f29448b5141"
 MODEL = "claude-sonnet-5-5"
 FREE_MODE = "1"                 # beta: full reports free; set "0" once Stripe is live
 STRIPE_PAYMENT_LINK = ""        # e.g. https://buy.stripe.com/xxxx
+STRIPE_LINK_CARE = ""           # $12/mo subscription Payment Link (metadata plan=care)
+STRIPE_LINK_CARE_PLUS = ""      # $29/mo subscription Payment Link (metadata plan=care_plus)
+EMAIL_FROM = "Caretaker <care@spotty-connection.fun>"
+BUILDS_EMAIL = "builds@spotty-connection.fun"
 
-# Secrets (npx wrangler secret put NAME): ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET
+# Secrets (npx wrangler secret put NAME): ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
 
 routes = [{ pattern = "check.spotty-connection.fun", custom_domain = true }]
