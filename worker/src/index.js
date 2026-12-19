@@ -11,7 +11,7 @@
 import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
 import { scheduled as opsScheduled } from "./ops.js";
 
-import { verdicts, renderRadar } from "./radar.js";
+import { verdicts, renderRadar, updatesPage } from "./radar.js";
 
 const TTL = 60 * 60 * 24 * 30; // keep reports 30 days
 const MAX_BODY = 256 * 1024;
@@ -29,6 +29,11 @@ export default {
       if (care) return care;
       if (req.method === "POST" && url.pathname === "/api/submit") return await submit(req, env, ctx, url);
       if (req.method === "POST" && url.pathname === "/api/stripe-webhook") return await webhook(req, env, ctx, url);
+      const up = url.pathname.match(/^\/updates(?:\/(\d{4}\.\d{1,2}))?\/?$/);
+      if (req.method === "GET" && up) {
+        const pg = updatesPage(await radarBundle(env), up[1], esc);
+        return pg ? html(page(pg.title, pg.body)) : new Response("Not found", { status: 404 });
+      }
       const m = url.pathname.match(/^\/r\/([0-9a-f-]{36})$/);
       if (req.method === "GET" && m) return await view(m[1], env);
       return new Response("Not found", { status: 404 });
@@ -272,10 +277,11 @@ export async function generate(id, env, fetchImpl = fetch) {
 
 // ---------- pages ----------
 // Public release bundle from update-radar (release notes only), cached in KV for 6 hours.
+// KV key radar:bundle holds the bundle (written on each release, or cached from RADAR_BUNDLE_URL).
 export async function radarBundle(env, fetchImpl = fetch) {
-  if (!env.RADAR_BUNDLE_URL) return null;
   const cached = await env.REPORTS.get("radar:bundle");
   if (cached) return JSON.parse(cached);
+  if (!env.RADAR_BUNDLE_URL) return null;
   try {
     const res = await fetchImpl(env.RADAR_BUNDLE_URL);
     if (!res.ok) return null;

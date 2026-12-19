@@ -77,5 +77,18 @@ test("radarBundle fetches once and caches", async () => {
   assert.equal((await radarBundle(e, f)).latest, "2026.12");
   await radarBundle(e, f);
   assert.equal(calls, 1);
-  assert.equal(await radarBundle({ REPORTS: e.REPORTS }, f), null);
+  assert.equal((await radarBundle({ REPORTS: e.REPORTS }, f)).latest, "2026.12");  // KV copy wins
+  const empty = { REPORTS: { get: async () => null, put: async () => {} } };
+  assert.equal(await radarBundle(empty, f), null);
+});
+
+test("/updates pages render from the KV bundle", async () => {
+  const store = new Map([["radar:bundle", JSON.stringify(bundle)]]);
+  const e = { REPORTS: { get: async (k) => store.get(k) ?? null, put: async (k, v) => void store.set(k, v) } };
+  const latest = await (await worker.fetch(new Request("https://check.test/updates"), e, { waitUntil() {} })).text();
+  assert.match(latest, /Before you update to Home Assistant 2026.12/);
+  assert.match(latest, /Beta notes/);
+  const old = await worker.fetch(new Request("https://check.test/updates/2026.11"), e, { waitUntil() {} });
+  assert.match(await old.text(), /Can break things \(2\)/);
+  assert.equal((await worker.fetch(new Request("https://check.test/updates/1999.1"), e, { waitUntil() {} })).status, 404);
 });

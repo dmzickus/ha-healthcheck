@@ -113,3 +113,28 @@ export function renderRadar(r, esc) {
   }
   return out;
 }
+
+// ---------- public "Before you update" pages (/updates, /updates/<version>) ----------
+const KIND_LABEL = [["breaking", "Can break things"], ["narrow", "Rare setups only"], ["cosmetic", "Names / devices change"], ["no_action", "Migrates on its own"], ["", "Not summarized yet"]];
+
+export function updatesPage(bundle, version, esc) {
+  if (!bundle || !bundle.versions) return null;
+  const versions = Object.keys(bundle.versions).sort(vcmp).reverse();
+  const v = version || versions[0];
+  const rel = bundle.versions[v];
+  if (!rel) return null;
+  const nav = versions.slice(0, 6).map((x) => (x === v ? `<b>${esc(x)}</b>` : `<a href="/updates/${esc(x)}">${esc(x)}</a>`)).join(" · ");
+  let body = `<h1>Before you update to Home Assistant ${esc(v)}</h1>
+<p>All ${rel.changes.length} backward-incompatible changes, one sentence each, sorted by what can actually break. ${rel.channel === "beta" ? "Beta notes: these can still change." : "Final release notes."}</p>
+<p>Releases: ${nav}</p>
+<p><a class="btn" href="/">Check whether these hit my setup</a></p>`;
+  for (const [kind, label] of KIND_LABEL) {
+    const g = rel.changes.filter((c) => (c.kind || "") === kind).sort((a, b) => a.title.localeCompare(b.title));
+    if (!g.length) continue;
+    body += `<h2>${label} (${g.length})</h2><ul>` + g.map((c) => `<li><b>${esc(c.title)}</b>: ${esc(c.summary || "See the release notes.")}` +
+      (c.affects ? `<br><small>Who: ${esc(c.affects)}</small>` : "") + (c.action ? `<br><small>Do: ${esc(c.action)}</small>` : "") +
+      (c.pr ? ` <small><a href="${esc(c.pr)}">PR</a></small>` : "") + `</li>`).join("") + "</ul>";
+  }
+  body += `<p><small>Summaries are AI-written from the official release notes and can be wrong. Not affiliated with Home Assistant or the Open Home Foundation.</small></p>`;
+  return { title: `Before you update to Home Assistant ${v}`, body };
+}
