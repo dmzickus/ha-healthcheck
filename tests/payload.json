@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "generated_at": "2026-12-19T00:04:28+00:00",
+  "analysis": {
+    "version": "2026.12.2",
+    "entity_count": 114,
+    "unavailable_count": 110,
+    "integration_count": 6,
+    "automation_count": 1,
+    "score": 45,
+    "findings": [
+      {
+        "severity": "high",
+        "title": "Integration not loading: 50\" TCL Roku TV",
+        "detail": "roku is in state 'setup_retry': Unable to connect",
+        "fix": "Open Settings > Devices & services, check the device is powered and reachable, then reload or reconfigure it.",
+        "area": "integrations"
+      },
+      {
+        "severity": "high",
+        "title": "Integration not loading: Bedroom TV",
+        "detail": "roku is in state 'setup_retry': Unable to connect",
+        "fix": "Open Settings > Devices & services, check the device is powered and reachable, then reload or reconfigure it.",
+        "area": "integrations"
+      },
+      {
+        "severity": "high",
+        "title": "44 unavailable entities from Alexa Devices",
+        "detail": "Examples: sensor.echo_0, sensor.echo_1, sensor.echo_2, sensor.echo_3, sensor.echo_4",
+        "fix": "If the device is gone, remove it; if it moved IP, update or rediscover it; if it's asleep or unplugged, disable the entities you don't use.",
+        "area": "devices"
+      },
+      {
+        "severity": "high",
+        "title": "30 unavailable entities from Sonoff Zigbee 3.0 USB Dongle Plus",
+        "detail": "Examples: light.zha_bulb_0, light.zha_bulb_1, light.zha_bulb_2, light.zha_bulb_3, light.zha_bulb_4",
+        "fix": "If the device is gone, remove it; if it moved IP, update or rediscover it; if it's asleep or unplugged, disable the entities you don't use.",
+        "area": "devices"
+      },
+      {
+        "severity": "high",
+        "title": "22 unavailable entities from Dreo",
+        "detail": "Examples: switch.dreo_0, switch.dreo_1, switch.dreo_2, switch.dreo_3, switch.dreo_4",
+        "fix": "If the device is gone, remove it; if it moved IP, update or rediscover it; if it's asleep or unplugged, disable the entities you don't use.",
+        "area": "devices"
+      },
+      {
+        "severity": "high",
+        "title": "1 automation(s)/script(s) disabled by errors",
+        "detail": "script.bedroom_tv_button",
+        "fix": "Open each one; it usually references a deleted device or entity. Replace device_id targets with entity_id.",
+        "area": "automations"
+      },
+      {
+        "severity": "high",
+        "title": "Configuration errors at startup",
+        "detail": "The following integrations could not be set up: logger. Contact me at <email> <ip>",
+        "fix": "Run a configuration check and fix the listed integration's YAML.",
+        "area": "config"
+      },
+      {
+        "severity": "medium",
+        "title": "13 unavailable entities from Robot Vacuum",
+        "detail": "Examples: sensor.robot_vacuum_0, sensor.robot_vacuum_1, sensor.robot_vacuum_2, sensor.robot_vacuum_3, sensor.robot_vacuum_4",
+        "fix": "If the device is gone, remove it; if it moved IP, update or rediscover it; if it's asleep or unplugged, disable the entities you don't use.",
+        "area": "devices"
+      },
+      {
+        "severity": "medium",
+        "title": "Repair issue: marketplace / removed",
+        "detail": "breaks in version: n/a",
+        "fix": "Settings > System > Repairs.",
+        "area": "repairs"
+      },
+      {
+        "severity": "medium",
+        "title": "Log spam from custom_components.localtuya.common (914x)",
+        "detail": "Failed to connect to <ip>",
+        "fix": "Usually an offline device being polled. Fix the device or remove the integration; log spam also bloats the database.",
+        "area": "logs"
+      },
+      {
+        "severity": "medium",
+        "title": "Log spam from roombapy.roomba (180x)",
+        "detail": "Roomba connection lost",
+        "fix": "Usually an offline device being polled. Fix the device or remove the integration; log spam also bloats the database.",
+        "area": "logs"
+      },
+      {
+        "severity": "low",
+        "title": "3 orphaned entities",
+        "detail": "Examples: sensor.ghost_0, sensor.ghost_1, sensor.ghost_2",
+        "fix": "Delete them from Settings > Entities (filter by 'Not provided').",
+        "area": "cleanup"
+      }
+    ]
+  }
+}

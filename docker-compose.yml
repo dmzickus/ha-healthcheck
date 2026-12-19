@@ -1,0 +1,12 @@
+# Standalone mode for non-add-on installs (Container/Core). Token stays on this machine.
+services:
+  ha-healthcheck:
+    build: ./ha_healthcheck
+    command: ["python3", "-m", "healthcheck.main"]   # add "--send" to upload after reviewing out/payload.json
+    environment:
+      HA_URL: ${HA_URL}
+      HA_TOKEN: ${HA_TOKEN}
+      SERVER_URL: ${SERVER_URL:-https://check.spotty-connection.fun}
+      OUT_DIR: /out
+    volumes:
+      - ./out:/out

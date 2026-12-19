@@ -1,0 +1,17 @@
+name = "ha-healthcheck"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Replace with the id from: npx wrangler kv namespace create REPORTS
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "REPLACE_WITH_KV_ID"
+
+[vars]
+MODEL = "claude-sonnet-5-5"
+FREE_MODE = "1"                 # beta: full reports free; set "0" once Stripe is live
+STRIPE_PAYMENT_LINK = ""        # e.g. https://buy.stripe.com/xxxx
+
+# Secrets (npx wrangler secret put NAME): ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET
+
+routes = [{ pattern = "check.spotty-connection.fun", custom_domain = true }]
