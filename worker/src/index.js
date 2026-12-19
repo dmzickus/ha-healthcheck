@@ -43,7 +43,7 @@ async function submit(req, env, ctx, url) {
   if (!a) return json({ error: "Unrecognised payload" }, 400);
 
   const id = crypto.randomUUID();
-  const rec = { analysis: a, created: Date.now(), paid: env.FREE_MODE === "1", report: null };
+  const rec = { analysis: a, update_radar: radarSection(body.update_radar), created: Date.now(), paid: env.FREE_MODE === "1", report: null };
   await env.REPORTS.put(`r:${id}`, JSON.stringify(rec), { expirationTtl: TTL });
   if (rec.paid) ctx.waitUntil(generate(id, env));
 
@@ -53,6 +53,38 @@ async function submit(req, env, ctx, url) {
     summary: summary(a),
     checkout: rec.paid ? null : checkoutUrl(env, id),
   });
+}
+
+// Update Radar section: anonymous facts + config-check findings. Keep only known
+// keys with bounded sizes; drop it entirely if it isn't the expected shape.
+const FACT_KEYS = ["ha_version", "integrations", "install_type", "country", "entity_counts", "device_classes",
+  "multi_output_devices", "custom_integrations", "non_admin_users", "apps", "yaml_config"];
+
+export function radarSection(ur) {
+  if (!ur || typeof ur !== "object" || typeof ur.facts !== "object" || !ur.facts) return null;
+  const s = (v, n = 80) => String(v).slice(0, n);
+  const list = (v) => (Array.isArray(v) ? v.slice(0, 300).map((x) => s(x)) : null);
+  const facts = {};
+  for (const k of FACT_KEYS) {
+    const v = ur.facts[k];
+    if (v === null || v === undefined) facts[k] = null;
+    else if (typeof v === "boolean") facts[k] = v;
+    else if (Array.isArray(v)) facts[k] = list(v);
+    else if (k === "entity_counts" && typeof v === "object")
+      facts[k] = Object.fromEntries(Object.entries(v).slice(0, 200).map(([d, n]) => [s(d, 60), +n || 0]));
+    else facts[k] = s(v, 40);
+  }
+  let checks = null;
+  if (ur.config_checks && typeof ur.config_checks === "object") {
+    checks = {};
+    for (const [key, fs] of Object.entries(ur.config_checks).slice(0, 100)) {
+      if (!Array.isArray(fs)) continue;
+      checks[s(key, 120)] = fs.slice(0, 50).map((f) => ({
+        file: s(f?.file ?? "", 120), line: Number.isInteger(f?.line) ? f.line : null, detail: s(f?.detail ?? "", 300),
+      }));
+    }
+  }
+  return { facts, config_checks: checks };
 }
 
 export function validate(body) {

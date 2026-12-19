@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from .analyze import analyze
+from .radar_facts import section as radar_section
 from .redact import scrub
 
 SCHEMA = 1
@@ -15,6 +16,8 @@ def build(raw: dict) -> dict:
         "schema": SCHEMA,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "analysis": analysis,
+        # Facts + config-check findings for the Update Radar report. Anonymous by design.
+        "update_radar": scrub(radar_section(raw)),
     }
 
 

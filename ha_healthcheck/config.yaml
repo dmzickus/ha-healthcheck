@@ -1,5 +1,5 @@
 name: HA Health Check
-version: "0.1.2"
+version: "0.2.0"
 slug: ha_healthcheck
 description: Read-only audit of your setup. Preview exactly what's sent before anything leaves your network.
 url: https://github.com/dmzickus/ha-healthcheck
@@ -11,6 +11,13 @@ startup: application
 boot: manual
 # Read access to Core's API via the Supervisor proxy; no user token needed.
 homeassistant_api: true
+# Update Radar: list installed apps + OS type (read only), and read YAML/dashboards
+# locally for the breaking-change checks. Nothing from these files is sent except
+# file:line + a fixed message per finding.
+hassio_api: true
+map:
+  - type: homeassistant_config
+    read_only: true
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:stethoscope

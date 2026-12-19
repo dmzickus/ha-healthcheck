@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import worker, { verifyStripe, markdown, generate } from "../src/index.js";
+import worker, { verifyStripe, markdown, generate, radarSection } from "../src/index.js";
 
 const payload = JSON.parse(readFileSync(new URL("../../tests/payload.json", import.meta.url)));
 
@@ -76,4 +76,27 @@ test("paid webhook marks record paid; generate writes report", async () => {
 
 test("markdown escapes HTML", () => {
   assert.equal(markdown("<script>x</script>"), "<p>&lt;script&gt;x&lt;/script&gt;</p>");
+});
+
+test("update_radar section is kept, bounded, and junk dropped", async () => {
+  const ur = {
+    facts: { install_type: "os", non_admin_users: true, integrations: ["zha", "mqtt"], entity_counts: { light: 3 },
+             evil: "x", country: "US".repeat(100) },
+    config_checks: { "2026.11|Alert card": [{ file: "dashboards/a.json", line: 4, detail: "Alert card uses `color`", extra: 1 }], bad: "no" },
+  };
+  const r = radarSection(ur);
+  assert.equal(r.facts.install_type, "os");
+  assert.equal(r.facts.non_admin_users, true);
+  assert.equal(r.facts.evil, undefined);
+  assert.equal(r.facts.country.length, 40);
+  assert.deepEqual(r.config_checks["2026.11|Alert card"][0], { file: "dashboards/a.json", line: 4, detail: "Alert card uses `color`" });
+  assert.equal(r.config_checks.bad, undefined);
+  assert.equal(radarSection(null), null);
+  assert.equal(radarSection({ facts: "nope" }), null);
+
+  const e = env(), c = ctx();
+  const res = await worker.fetch(post("/api/submit", JSON.stringify({ ...payload, update_radar: ur })), e, c);
+  const { id } = await res.json();
+  const rec = JSON.parse(e._store.get(`r:${id}`));
+  assert.equal(rec.update_radar.facts.install_type, "os");
 });

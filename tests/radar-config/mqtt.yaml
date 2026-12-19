@@ -1,0 +1,4 @@
+light:
+  - name: Strip
+    command_topic: a/b
+    device: {identifiers: [x]}
