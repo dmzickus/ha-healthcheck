@@ -1,5 +1,5 @@
 name: HA Health Check
-version: "0.1.1"
+version: "0.1.2"
 slug: ha_healthcheck
 description: Read-only audit of your setup. Preview exactly what's sent before anything leaves your network.
 url: https://github.com/dmzickus/ha-healthcheck

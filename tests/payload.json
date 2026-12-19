@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-19T00:04:28+00:00",
+  "generated_at": "2026-12-19T00:08:47+00:00",
   "analysis": {
     "version": "2026.12.2",
     "entity_count": 114,
     "unavailable_count": 110,
     "integration_count": 6,
     "automation_count": 1,
-    "score": 45,
+    "score": 51,
     "findings": [
       {
         "severity": "high",

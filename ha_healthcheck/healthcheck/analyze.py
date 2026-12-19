@@ -9,6 +9,13 @@ def _f(sev, title, detail, fix, area):
     return {"severity": sev, "title": title, "detail": detail, "fix": fix, "area": area}
 
 
+def _label(e: dict) -> str:
+    """Integration display name; fall back to the domain when the title was redacted (e.g. an email)."""
+    t = (e.get("title") or "").strip()
+    d = e.get("domain") or "unknown integration"
+    return d if (not t or "<" in t) else t
+
+
 def analyze(d: dict) -> dict:
     findings = []
     states = d.get("states") or []
@@ -22,7 +29,7 @@ def analyze(d: dict) -> dict:
         st = e.get("state")
         if st in ("setup_error", "setup_retry", "migration_error", "failed_unload"):
             findings.append(_f(
-                "high", f"Integration not loading: {e.get('title') or e['domain']}",
+                "high", f"Integration not loading: {_label(e)}",
                 f"{e['domain']} is in state '{st}'" + (f": {e.get('reason')}" if e.get("reason") else ""),
                 "Open Settings > Devices & services, check the device is powered and reachable, then reload or reconfigure it.",
                 "integrations"))
@@ -40,7 +47,7 @@ def analyze(d: dict) -> dict:
         if len(ents) < 3:
             continue
         e = entry_by_id.get(eid, {})
-        name = e.get("title") or e.get("domain") or "unknown integration"
+        name = _label(e) if e else "unknown integration"
         sev = "high" if len(ents) >= 20 else "medium"
         findings.append(_f(
             sev, f"{len(ents)} unavailable entities from {name}",
@@ -111,7 +118,12 @@ def analyze(d: dict) -> dict:
 
     findings.sort(key=lambda f: SEV_ORDER[f["severity"]])
     domains = Counter(s["entity_id"].split(".")[0] for s in states)
-    score = max(0, 100 - sum({"critical": 20, "high": 6, "medium": 3, "low": 1}[f["severity"]] for f in findings))
+    # Per-severity caps so a big install with lots of small problems doesn't flatline at 0.
+    weights = {"critical": (20, 60), "high": (6, 36), "medium": (3, 18), "low": (1, 6)}
+    penalty = 0
+    for sev, (w, cap) in weights.items():
+        penalty += min(cap, w * sum(1 for f in findings if f["severity"] == sev))
+    score = max(0, 100 - penalty)
     return {
         "version": (d.get("config") or {}).get("version"),
         "entity_count": len(states),
