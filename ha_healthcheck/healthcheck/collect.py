@@ -57,8 +57,12 @@ def connection() -> tuple[str, str, str]:
     As an add-on, the Supervisor injects SUPERVISOR_TOKEN and proxies Core, so the
     customer never creates or pastes a token. Standalone, use HA_URL + HA_TOKEN.
     """
-    if os.environ.get("SUPERVISOR_TOKEN"):
-        return "http://supervisor/core", "ws://supervisor/core/websocket", os.environ["SUPERVISOR_TOKEN"]
+    token = os.environ.get("SUPERVISOR_TOKEN")
+    s6 = "/run/s6/container_environment/SUPERVISOR_TOKEN"  # s6-overlay keeps env here
+    if not token and os.path.exists(s6):
+        token = open(s6).read().strip()
+    if token:
+        return "http://supervisor/core", "ws://supervisor/core/websocket", token
     base = os.environ["HA_URL"].rstrip("/")
     ws = base.replace("http://", "ws://").replace("https://", "wss://") + "/api/websocket"
     return base, ws, os.environ["HA_TOKEN"]
