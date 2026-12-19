@@ -1,6 +1,7 @@
 name = "ha-healthcheck"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
+routes = [{ pattern = "check.spotty-connection.fun", custom_domain = true }]
 
 # KV namespace ha-healthcheck-REPORTS
 [[kv_namespaces]]
@@ -22,7 +23,6 @@ RADAR_BUNDLE_URL = ""           # update-radar's public bundle, e.g. https://upd
 
 # Secrets (npx wrangler secret put NAME): ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
 
-routes = [{ pattern = "check.spotty-connection.fun", custom_domain = true }]
 
 # Hourly: circuit breaker; the DIGEST_HOUR_UTC run also emails the daily digest.
 [triggers]

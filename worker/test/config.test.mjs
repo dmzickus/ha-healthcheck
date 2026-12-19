@@ -1,0 +1,16 @@
+// wrangler.toml must deploy what we think it deploys.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+
+const cfg = JSON.parse(execFileSync("python3", ["-c", "import tomllib,json,sys;print(json.dumps(tomllib.load(open('wrangler.toml','rb'))))"], { cwd: new URL("..", import.meta.url) }).toString());
+
+test("routes, KV, cron and vars are where wrangler expects them", () => {
+  assert.equal(cfg.routes?.[0]?.pattern, "check.spotty-connection.fun");
+  assert.equal(cfg.routes[0].custom_domain, true);
+  assert.ok(!("routes" in cfg.vars), "routes must not be inside [vars]");
+  assert.equal(cfg.kv_namespaces[0].binding, "REPORTS");
+  assert.deepEqual(cfg.triggers.crons, ["17 * * * *"]);
+  for (const k of ["OPS_EMAIL", "BUILDS_EMAIL", "EMAIL_FROM", "DIGEST_HOUR_UTC", "STRIPE_PORTAL_LINK", "STRIPE_LINK_CARE", "STRIPE_LINK_CARE_PLUS"]) assert.ok(k in cfg.vars, k);
+  for (const secret of ["ADMIN_TOKEN", "RESEND_API_KEY", "STRIPE_WEBHOOK_SECRET", "ANTHROPIC_API_KEY"]) assert.ok(!(secret in cfg.vars), `${secret} must be a secret, not a var`);
+});
