@@ -10,6 +10,12 @@ from collections import Counter, defaultdict
 from . import radar_checks
 
 MULTI_OUTPUT_DOMAINS = {"switch", "light", "cover", "valve", "fan"}
+# Device classes that hint at someone's health are never sent, even as anonymous facts.
+HEALTH_HINTS = ("blood", "glucose", "heart", "pulse", "insulin", "oxygen_saturation", "body_")
+
+
+def _shareable_class(dc: str) -> bool:
+    return not any(h in dc.lower() for h in HEALTH_HINTS)
 
 
 def facts(raw: dict) -> dict:
@@ -24,7 +30,8 @@ def facts(raw: dict) -> dict:
     elif raw.get("install_type"):
         install = raw["install_type"]
 
-    device_classes = sorted({s.get("attributes", {}).get("device_class") for s in states} - {None})
+    device_classes = sorted(dc for dc in {s.get("attributes", {}).get("device_class") for s in states} - {None}
+                            if _shareable_class(str(dc)))
 
     per_device = defaultdict(Counter)
     platform_of = {}

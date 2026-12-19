@@ -9,7 +9,7 @@ entity IDs and integration names (for example `light.kitchen_lights`) so the rep
 
 **Sent for the "safe to update?" check (Update Radar):** anonymous setup facts only: HA version,
 install type, country, integration domains in use, how many entities per domain, which device
-classes exist, which integrations have multi-outlet devices, custom integration domains, whether
+classes exist (health-related ones, like blood glucose, are never sent), which integrations have multi-outlet devices, custom integration domains, whether
 any non-admin user exists (yes/no, no names), installed app names, and whether you use YAML.
 Your YAML files and dashboards are scanned **on your machine**; only `file:line` plus a fixed
 message per match is sent (for example `automations.yaml:42 sun trigger with offset...`), never
