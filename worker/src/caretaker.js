@@ -7,6 +7,8 @@
 //   subid:<stripe sub>  <sha256(key)>
 //   chk:<check_id>      { sub, created, analysis, actions, approved[], results[] }
 //   ap:<token>          { check, ids[] }
+//   apd:<check>:<id>    "1"  approval (own key per action: KV has no transactions, so never read-modify-write)
+//   res:<check>:<id>    { ok, changed, error, at }
 // Secrets: RESEND_API_KEY, ADMIN_TOKEN.  Vars: EMAIL_FROM, BUILDS_EMAIL, STRIPE_LINK_CARE, STRIPE_LINK_CARE_PLUS
 
 import { validate, esc } from "./index.js";
@@ -54,7 +56,11 @@ async function auth(req, env) {
 }
 
 async function adminKey(req, env) {
-  if (!env.ADMIN_TOKEN || req.headers.get("Authorization") !== `Bearer ${env.ADMIN_TOKEN}`) return json({ error: "no" }, 401);
+  const given = await sha256(req.headers.get("Authorization") || "");
+  const want = await sha256(`Bearer ${env.ADMIN_TOKEN || ""}`);
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ given.charCodeAt(i);
+  if (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 16 || diff) return json({ error: "no" }, 401);
   const b = await req.json().catch(() => ({}));
   const plan = PLANS[b.plan] ? b.plan : "care";
   if (!/^[^@\s]+@[^@\s]+$/.test(b.email || "")) return json({ error: "email required" }, 400);
@@ -89,13 +95,13 @@ async function checkin(req, env, ctx, url) {
   const tokens = {};
   for (const a of actions) tokens[a.id] = rand(16);
   const all = actions.length > 1 ? rand(16) : null;
-  await put(env, `chk:${check_id}`, { sub: h, created: Date.now(), analysis, actions, approved: [], results: [] }, CHECK_TTL);
+  await put(env, `chk:${check_id}`, { sub: h, created: Date.now(), analysis, actions }, CHECK_TTL);
   for (const a of actions) await put(env, `ap:${tokens[a.id]}`, { check: check_id, ids: [a.id] }, CHECK_TTL);
   if (all) await put(env, `ap:${all}`, { check: check_id, ids: actions.map((a) => a.id) }, CHECK_TTL);
   sub.last_score = analysis.score;
   sub.last_check = Date.now();
   await put(env, `sub:${h}`, sub);
-  await env.REPORTS.put(rl, "1", { expirationTtl: 600 });
+  await env.REPORTS.put(rl, "1", { expirationTtl: 120 });
 
   const mail = weeklyEmail(env, url.origin, sub, analysis, prev, actions, tokens, all);
   ctx.waitUntil(sendEmail(env, sub.email, mail.subject, mail.html).catch((e) => console.error("email", e)));
@@ -105,24 +111,35 @@ async function checkin(req, env, ctx, url) {
 async function approved(req, env, url) {
   const [h, sub] = await auth(req, env);
   if (!sub) return json({ error: "Unknown Caretaker key" }, 401);
-  const chk = await get(env, `chk:${url.searchParams.get("check")}`);
+  const check = url.searchParams.get("check") || "";
+  const chk = /^[0-9a-f]{32}$/.test(check) && (await get(env, `chk:${check}`));
   if (!chk || chk.sub !== h) return json({ approved: [] });
-  const done = new Set(chk.results.filter((r) => r.ok).map((r) => r.id));
-  return json({ approved: chk.approved.filter((id) => !done.has(id)) });
+  const out = [];
+  for (const a of chk.actions) {
+    if (!(await env.REPORTS.get(`apd:${check}:${a.id}`))) continue;
+    const r = await get(env, `res:${check}:${a.id}`);
+    if (!r?.ok) out.push(a.id);
+  }
+  return json({ approved: out });
+}
+
+async function isApproved(env, check, id) {
+  return !!(await env.REPORTS.get(`apd:${check}:${id}`));
 }
 
 async function result(req, env) {
   const [h, sub] = await auth(req, env);
   if (!sub) return json({ error: "Unknown Caretaker key" }, 401);
   const b = await req.json().catch(() => ({}));
-  const key = `chk:${b.check_id}`;
-  const chk = await get(env, key);
+  const check = typeof b.check_id === "string" && /^[0-9a-f]{32}$/.test(b.check_id) ? b.check_id : null;
+  const chk = check && (await get(env, `chk:${check}`));
   if (!chk || chk.sub !== h || !Array.isArray(b.results)) return json({ error: "unknown check" }, 404);
   const ids = new Set(chk.actions.map((a) => a.id));
   for (const r of b.results.slice(0, 20)) {
-    if (ids.has(r.id)) chk.results.push({ id: r.id, ok: !!r.ok, changed: +r.changed || 0, error: String(r.error ?? "").slice(0, 200), at: Date.now() });
+    if (r && ids.has(r.id)) {
+      await put(env, `res:${check}:${r.id}`, { ok: !!r.ok, changed: +r.changed || 0, error: String(r.error ?? "").slice(0, 200), at: Date.now() }, CHECK_TTL);
+    }
   }
-  await put(env, key, chk, CHECK_TTL);
   return json({ ok: true });
 }
 
@@ -132,7 +149,8 @@ async function confirmPage(token, env) {
   const chk = ap && (await get(env, `chk:${ap.check}`));
   if (!chk) return html(page("Link expired", "<p>This approval link has expired. Run a new check from the add-on.</p>"), 404);
   const acts = chk.actions.filter((a) => ap.ids.includes(a.id));
-  const already = acts.every((a) => chk.approved.includes(a.id));
+  let already = true;
+  for (const a of acts) already = already && (await isApproved(env, ap.check, a.id));
   const list = acts.map((a) => `<li><b>${esc(a.title)}</b><br>${esc(a.why)}<br><small>${a.reversible ? "Can be undone from the add-on" : "Permanent"}</small></li>`).join("");
   const btn = already ? "<p><b>Already approved.</b> Your Home Assistant applies approved fixes within 15 minutes.</p>"
     : `<form method="post"><button>Approve ${acts.length > 1 ? `all ${acts.length} fixes` : "this fix"}</button></form>`;
@@ -142,11 +160,9 @@ async function confirmPage(token, env) {
 
 async function approve(token, env) {
   const ap = await get(env, `ap:${token}`);
-  const key = ap && `chk:${ap.check}`;
-  const chk = key && (await get(env, key));
+  const chk = ap && (await get(env, `chk:${ap.check}`));
   if (!chk) return html(page("Link expired", "<p>This approval link has expired.</p>"), 404);
-  for (const id of ap.ids) if (!chk.approved.includes(id)) chk.approved.push(id);
-  await put(env, key, chk, CHECK_TTL);
+  for (const id of ap.ids) await env.REPORTS.put(`apd:${ap.check}:${id}`, "1", { expirationTtl: CHECK_TTL });
   return html(page("Approved", "<h1>Approved ✓</h1><p>Your Home Assistant will apply it within 15 minutes. You'll see it under <b>Recent changes</b> in the Health Check sidebar.</p>"));
 }
 
@@ -188,7 +204,11 @@ export function welcomeEmail(env, origin, plan, key) {
 }
 
 export async function sendEmail(env, to, subject, html, fetchImpl = fetch) {
-  if (!env.RESEND_API_KEY) { console.log("email (no RESEND_API_KEY)", to, subject); return; }
+  if (!env.RESEND_API_KEY) {
+    console.log("email (no RESEND_API_KEY)", to, subject);
+    if (env.DEV_EMAIL_LOG === "1") console.log("EMAIL_HTML " + html.replace(/\s+/g, " "));  // local dev only
+    return;
+  }
   const r = await fetchImpl("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },

@@ -15,7 +15,7 @@ function env(extra = {}) {
   const store = new Map();
   return {
     REPORTS: { get: async (k) => store.get(k) ?? null, put: async (k, v) => void store.set(k, v) },
-    ADMIN_TOKEN: "adm", STRIPE_WEBHOOK_SECRET: "whsec_test", FREE_MODE: "0", _store: store, ...extra,
+    ADMIN_TOKEN: "adm-0123456789abcdef", STRIPE_WEBHOOK_SECRET: "whsec_test", FREE_MODE: "0", _store: store, ...extra,
   };
 }
 const ctx = () => { const p = []; return { waitUntil: (x) => p.push(x), all: () => Promise.all(p) }; };
@@ -23,7 +23,7 @@ const req = (path, { method = "GET", body, headers = {} } = {}) =>
   new Request("https://check.test" + path, { method, body: body && JSON.stringify(body), headers });
 
 async function signup(e, c, plan = "care") {
-  const r = await worker.fetch(req("/api/admin/keys", { method: "POST", body: { plan, email: "a@b.co" }, headers: { Authorization: "Bearer adm" } }), e, c);
+  const r = await worker.fetch(req("/api/admin/keys", { method: "POST", body: { plan, email: "a@b.co" }, headers: { Authorization: "Bearer adm-0123456789abcdef" } }), e, c);
   return (await r.json()).key;
 }
 

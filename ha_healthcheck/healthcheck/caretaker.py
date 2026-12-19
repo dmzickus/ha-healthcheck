@@ -23,7 +23,7 @@ from .redact import scrub
 DEAD_DAYS = 14          # unavailable this long before we offer to disable
 MAX_PER_ACTION = 50
 CHECK_EVERY = timedelta(days=7)
-POLL_EVERY = 15 * 60
+POLL_EVERY = int(os.environ.get("CARETAKER_POLL_SECONDS", 15 * 60))
 
 TYPES = {
     "create_backup": {"risk": "none", "reversible": False},
@@ -46,6 +46,8 @@ def _act(kind, title, why, target):
 
 
 def _parse(ts):
+    if not isinstance(ts, str):
+        return None
     try:
         return datetime.fromisoformat(ts.replace("Z", "+00:00"))
     except Exception:
@@ -53,10 +55,36 @@ def _parse(ts):
 
 
 # ---------- planning (pure) ----------
+def _rows(v, key):
+    """Keep only dicts with a string `key`. HA response shapes can change between versions."""
+    return [x for x in v if isinstance(x, dict) and isinstance(x.get(key), str)] if isinstance(v, list) else []
+
+
+def _clean(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    out = dict(raw)
+    out["states"] = _rows(raw.get("states"), "entity_id")
+    out["config_entries"] = _rows(raw.get("config_entries"), "entry_id")
+    out["entity_registry"] = _rows(raw.get("entity_registry"), "entity_id")
+    out["system_log"] = [x for x in raw.get("system_log") or [] if isinstance(x, dict)] if isinstance(raw.get("system_log"), list) else []
+    bi = raw.get("backup_info")
+    out["backup_info"] = bi if isinstance(bi, dict) else None
+    r = raw.get("references")
+    out["references"] = r if isinstance(r, dict) else None
+    if out["references"] is None:
+        out.pop("references")
+    for s in out["states"]:
+        if not isinstance(s.get("attributes"), dict):
+            s["attributes"] = {}
+    return out
+
+
 def plan(raw: dict, now: datetime | None = None, seen: dict | None = None) -> list[dict]:
     """seen: entity_id -> when Caretaker first saw it unavailable (survives HA restarts,
     which reset last_changed). Without it, fall back to last_changed."""
     now = now or _now()
+    raw = _clean(raw)
+    seen = seen if isinstance(seen, dict) else (None if seen is None else {})
     acts = []
     states = {s["entity_id"]: s for s in raw.get("states") or []}
     entries = {e["entry_id"]: e for e in raw.get("config_entries") or []}
@@ -135,12 +163,13 @@ def plan(raw: dict, now: datetime | None = None, seen: dict | None = None) -> li
 
 def _noisy_domains(raw: dict) -> set:
     out = set()
-    for item in raw.get("system_log") or []:
+    for item in _clean(raw)["system_log"]:
         src = item.get("source")
         src = src[0] if isinstance(src, list) else src or ""
         if "components/" in src:
             out.add(src.split("components/")[1].split("/")[0])
-        out.update(item.get("integrations") or [])
+        ints = item.get("integrations")
+        out.update(i for i in ints if isinstance(i, str)) if isinstance(ints, list) else None
     return out
 
 
@@ -174,22 +203,32 @@ def execute(a: dict, raw: dict, ws=None, post=None, seen: dict | None = None) ->
     ok = still_valid(a, raw, seen)
     if not ok:
         return {"ok": False, "error": "no longer needed"}
-    t, undo = a["type"], None
-    if t == "create_backup":
-        ws({"type": "backup/generate_with_automatic_settings"})
-        done = 1
-    elif t == "reload_integration":
-        post(f"/api/config/config_entries/entry/{a['target']['entry_id']}/reload")
-        done = 1
-    elif t == "remove_orphans":
-        for e in ok:
-            ws({"type": "config/entity_registry/remove", "entity_id": e})
-        done = len(ok)
-    else:  # disable_dead_entities
-        for e in ok:
-            ws({"type": "config/entity_registry/update", "entity_id": e, "disabled_by": "user"})
-        done, undo = len(ok), {"type": "enable_entities", "entity_ids": ok}
-    return {"ok": True, "changed": done, "undo": undo}
+    t, done = a["type"], []
+    try:
+        if t == "create_backup":
+            ws({"type": "backup/generate_with_automatic_settings"})
+            done.append("backup")
+        elif t == "reload_integration":
+            post(f"/api/config/config_entries/entry/{a['target']['entry_id']}/reload")
+            done.append(a["target"]["entry_id"])
+        elif t == "remove_orphans":
+            for e in ok:
+                ws({"type": "config/entity_registry/remove", "entity_id": e})
+                done.append(e)
+        else:  # disable_dead_entities
+            for e in ok:
+                ws({"type": "config/entity_registry/update", "entity_id": e, "disabled_by": "user"})
+                done.append(e)
+    except Exception as e:
+        # Record exactly what did change so it can be undone; the rest stays proposed.
+        res = {"ok": False, "changed": len(done), "error": str(e)[:200] or type(e).__name__}
+        if t == "disable_dead_entities" and done:
+            res["undo"] = {"type": "enable_entities", "entity_ids": done}
+        return res
+    res = {"ok": True, "changed": len(done), "undo": None}
+    if t == "disable_dead_entities":
+        res["undo"] = {"type": "enable_entities", "entity_ids": done}
+    return res
 
 
 def undo(u: dict, ws=None):
@@ -204,16 +243,22 @@ STATE_FILE = Path(os.environ.get("CARETAKER_STATE", "/data/caretaker.json"))
 
 
 def load() -> dict:
+    st = {"last_check": None, "check_id": None, "actions": [], "log": [], "seen": {}, "synced": True}
     try:
-        return json.loads(STATE_FILE.read_text())
+        got = json.loads(STATE_FILE.read_text())
+        if isinstance(got, dict):
+            st.update({k: v for k, v in got.items() if k not in ("actions", "log", "seen") or isinstance(v, type(st[k]))})
     except Exception:
-        return {"last_check": None, "check_id": None, "actions": [], "log": []}
+        pass
+    return st
 
 
 def save(st: dict):
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     st["log"] = st["log"][-200:]
-    STATE_FILE.write_text(json.dumps(st, indent=2))
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, indent=2))
+    tmp.replace(STATE_FILE)  # atomic: a crash mid-write can't corrupt the state
 
 
 def api(path: str, key: str, body=None):
@@ -249,11 +294,18 @@ def run_check(key: str | None, raw: dict | None = None) -> dict:
         seen.update({e: now for e in unav if e not in seen})
         st["seen"] = seen
         acts = plan(raw, seen=seen)
-        st.update(last_check=_now().isoformat(timespec="seconds"), actions=acts, score=payload["analysis"]["score"])
+        # Keep the previous check_id until a new check-in succeeds: approvals from the last email
+        # still need polling, and action ids are stable, so they still match the new plan.
+        st.update(last_check=now, actions=acts, score=payload["analysis"]["score"])
+        save(st)  # local plan first: the sidebar works even if the server is down
         if key:
-            r = api("/api/caretaker/checkin", key, {**payload, "actions": [public(a) for a in acts]})
-            st["check_id"] = r.get("check_id")
-        save(st)
+            try:
+                r = api("/api/caretaker/checkin", key, {**payload, "actions": [public(a) for a in acts]})
+                st.update(check_id=r.get("check_id"), synced=True, last_error=None)
+            except Exception as e:
+                busy = getattr(e, "code", None) == 429
+                st.update(synced=False, last_error="server busy, retrying" if busy else f"check-in failed: {str(e)[:150]}")  # loop retries
+            save(st)
         return st
 
 
@@ -279,7 +331,8 @@ def apply(ids: list[str], key: str | None, source: str, raw: dict | None = None)
                 res = execute(a, raw, seen=st.get("seen"))
             except Exception as e:
                 res = {"ok": False, "error": str(e)[:200]}
-            st["log"].append({"at": _now().isoformat(timespec="seconds"), "id": aid, "title": a["title"], "by": source, **res})
+            st["log"].append({"at": _now().isoformat(timespec="seconds"), "id": aid, "title": a["title"], "by": source,
+                              "ok": res.get("ok", False), "changed": res.get("changed", 0), "error": res.get("error"), "undo": res.get("undo")})
             if res.get("ok"):
                 st["actions"] = [x for x in st["actions"] if x["id"] != aid]
             results.append({"id": aid, "ok": res.get("ok", False), "changed": res.get("changed", 0), "error": res.get("error")})
@@ -298,10 +351,11 @@ def loop(key: str):
         try:
             st = load()
             last = _parse(st.get("last_check") or "")
-            if not last or _now() - last >= CHECK_EVERY:
+            if not last or _now() - last >= CHECK_EVERY or not st.get("synced", True):
                 st = run_check(key)
             if st.get("check_id") and st.get("actions"):
-                ok = api(f"/api/caretaker/approved?check={st['check_id']}", key).get("approved", [])
+                ok = (api(f"/api/caretaker/approved?check={st['check_id']}", key) or {}).get("approved")
+                ok = [i for i in ok if isinstance(i, str) and len(i) == 12] if isinstance(ok, list) else []
                 if ok:
                     apply(ok, key, "email")
         except Exception:

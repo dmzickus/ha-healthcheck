@@ -45,7 +45,7 @@ $('send').onclick=async()=>{ $('send').disabled=true; const r=await fetch('send'
   $('result').innerHTML='<h3>Sent.</h3>'; $('result').appendChild(a); };
 async function care(){ const j=await (await fetch('caretaker')).json(); const c=$('care');
   if(!j.enabled){c.innerHTML='<p class="note">Caretaker checks your setup every week and offers one-tap fixes ($12/mo). Subscribe at <a target="_blank" href="'+j.server+'/#pricing">'+j.server+'</a>, then paste your key in this add-on\'s Configuration tab.</p>';}
-  else c.innerHTML='<p>Last check: '+(j.last_check||'never')+(j.score!=null?' · score '+j.score:'')+' <button class="alt" id="cnow">Check now</button></p>';
+  else c.innerHTML='<p>Last check: '+(j.last_check||'never')+(j.score!=null?' · score '+j.score:'')+' <button class="alt" id="cnow">Check now</button></p>'+(j.error?'<p class="note">⚠ '+esc(j.error)+' (retrying automatically)</p>':'');
   const acts=j.actions||[]; let h=acts.length?'<h3>Proposed fixes</h3>':'<p>No fixes waiting.</p>';
   acts.forEach(a=>{h+='<div class="note" style="margin:.5rem 0"><b>'+esc(a.title)+'</b><br>'+esc(a.why)+'<br><small>risk: '+a.risk+(a.reversible?' · can undo':' · permanent')+'</small><br><button data-a="'+a.id+'">Apply</button></div>';});
   const log=(j.log||[]).slice(-8).reverse(); if(log.length){h+='<h3>Recent changes</h3><ul>';log.forEach((l,i)=>{h+='<li>'+esc(l.at)+' · '+esc(l.title)+' · '+(l.ok?'done ('+l.changed+')':'failed: '+esc(l.error||''))+(l.undo&&!l.undone?' <button class="alt" data-u="'+(j.log.length-1-i)+'">Undo</button>':'')+'</li>';});h+='</ul>';}
@@ -83,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
             from . import caretaker as ct
             st = ct.load()
             self._json({"enabled": bool(care_key()), "server": server_url(), "last_check": st.get("last_check"),
-                        "score": st.get("score"), "actions": [ct.public(a) for a in st["actions"]], "log": st["log"]})
+                        "score": st.get("score"), "error": st.get("last_error"), "actions": [ct.public(a) for a in st["actions"]], "log": st["log"]})
         elif path == "basic" and STATE["payload"]:
             self._send(200, basic_report(STATE["payload"]).encode(), "text/markdown; charset=utf-8")
         else:

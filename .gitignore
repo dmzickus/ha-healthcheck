@@ -1,6 +1,8 @@
-out/
+.dev.vars
+.env
+.hypothesis/
+.pytest_cache/
+.wrangler/
 __pycache__/
 node_modules/
-.wrangler/
-.env
-.dev.vars
+out/

@@ -73,7 +73,7 @@ def connection() -> tuple[str, str, str]:
     if token:
         return "http://supervisor/core", "ws://supervisor/core/websocket", token
     base = os.environ["HA_URL"].rstrip("/")
-    ws = base.replace("http://", "ws://").replace("https://", "wss://") + "/api/websocket"
+    ws = os.environ.get("HA_WS_URL") or base.replace("http://", "ws://").replace("https://", "wss://") + "/api/websocket"
     return base, ws, os.environ["HA_TOKEN"]
 
 
