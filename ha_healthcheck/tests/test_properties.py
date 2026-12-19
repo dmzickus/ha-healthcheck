@@ -48,7 +48,8 @@ def install(draw, live=None):
         if draw(st.integers(0, 4)) == 0:
             refs[eid] = ["script"]
     logs = [{"source": [f"components/{d}/x.py", 1], "count": 5} for d in draw(st.lists(st.sampled_from(DOMAINS), max_size=2))]
-    raw = {"config_entries": entries, "entity_registry": registry, "states": states, "system_log": logs,
+    raw = {"config": {"version": draw(st.sampled_from(["2026.12.3", "2026.12.3", "2026.12.3", "2025.1.0", "2024.12.5", None, "dev", 5]))},
+           "config_entries": entries, "entity_registry": registry, "states": states, "system_log": logs,
            "backup_info": draw(st.sampled_from([None, {}, {"last_completed_automatic_backup": ts(1)},
                                                 {"last_completed_automatic_backup": ts(9)}, {"last_completed_automatic_backup": "bad"}]))}
     is_live = draw(st.booleans()) if live is None else live
@@ -72,6 +73,8 @@ def test_plan_is_always_safe(data):
     stmap = {s["entity_id"]: s for s in raw["states"]}
     noisy = ct._noisy_domains(raw)
     refs = raw.get("references")
+    if ct._ver((raw.get("config") or {}).get("version")) < ct.MIN_HA:
+        assert acts == []
 
     # 1, 2: whitelist, id format, unique
     assert all(a["type"] in ct.TYPES for a in acts)
@@ -99,7 +102,9 @@ def test_plan_is_always_safe(data):
                     assert entries[ce]["state"] == "loaded"
                     assert entries[ce]["domain"] not in noisy
         if a["type"] == "disable_dead_entities":
+            assert refs is not None or not raw.get("_live")
             for e in tgt["entity_ids"]:
+                assert not (refs or {}).get(e)
                 s = stmap[e]
                 # 6
                 assert s["state"] == "unavailable"
@@ -133,7 +138,7 @@ def test_junk_input_never_crashes(junk):
 
 def test_big_install_is_fast():
     n = 5000
-    raw = {"config_entries": [{"entry_id": f"e{i}", "domain": "zha", "title": f"E{i}", "state": "loaded"} for i in range(20)],
+    raw = {"config": {"version": "2026.12.3"}, "config_entries": [{"entry_id": f"e{i}", "domain": "zha", "title": f"E{i}", "state": "loaded"} for i in range(20)],
            "entity_registry": [{"entity_id": f"light.x{i}", "config_entry_id": f"e{i % 25}"} for i in range(n)],
            "states": [{"entity_id": f"light.x{i}", "state": "unavailable", "attributes": {"restored": i % 3 == 0}, "last_changed": ts(30)} for i in range(n)],
            "references": {}, "backup_info": {"last_completed_automatic_backup": ts(1)}}

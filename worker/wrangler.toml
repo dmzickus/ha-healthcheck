@@ -14,9 +14,16 @@ STRIPE_PAYMENT_LINK = ""        # e.g. https://buy.stripe.com/xxxx
 STRIPE_LINK_CARE = ""           # $12/mo subscription Payment Link (metadata plan=care)
 STRIPE_LINK_CARE_PLUS = ""      # $29/mo subscription Payment Link (metadata plan=care_plus)
 EMAIL_FROM = "Caretaker <care@spotty-connection.fun>"
+STRIPE_PORTAL_LINK = ""         # Stripe customer portal login link (cancel/billing self-service)
+OPS_EMAIL = "dmzickus@wpi.edu"  # breaker alerts + daily digest
+DIGEST_HOUR_UTC = "13"          # 8am Eastern
 BUILDS_EMAIL = "builds@spotty-connection.fun"
 RADAR_BUNDLE_URL = ""           # update-radar's public bundle, e.g. https://update-radar.pages.dev/radar-bundle.json
 
 # Secrets (npx wrangler secret put NAME): ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
 
 routes = [{ pattern = "check.spotty-connection.fun", custom_domain = true }]
+
+# Hourly: circuit breaker; the DIGEST_HOUR_UTC run also emails the daily digest.
+[triggers]
+crons = ["17 * * * *"]

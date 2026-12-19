@@ -6,6 +6,11 @@ Safety model
 - The server can only answer "approved" for an action id this add-on proposed. It can't add actions.
 - Before executing, the add-on collects fresh data and re-checks the action's precondition.
 - Every change is logged locally, with an undo for anything reversible.
+- Nothing that something else uses (automation, script, scene, helper, dashboard) is removed or disabled.
+- Remote (email) approvals are capped per day, so one bad email can't cascade.
+- The server can pause fixes or turn off a fix type for everyone (kill switch). It can only
+  restrict: a policy can never add or widen an action.
+- Requires Home Assistant 2025.1+; older versions get no proposals at all.
 """
 import hashlib
 import json
@@ -20,10 +25,32 @@ from pathlib import Path
 from .payload import build
 from .redact import scrub
 
+VERSION = "0.4.0"       # keep in sync with config.yaml (tested)
 DEAD_DAYS = 14          # unavailable this long before we offer to disable
-MAX_PER_ACTION = 50
+MAX_PER_ACTION = 25     # blast radius per fix
+MAX_REMOTE_PER_DAY = 5  # fixes applied from email approvals per 24h
+MIN_HA = (2025, 1)
 CHECK_EVERY = timedelta(days=7)
 POLL_EVERY = int(os.environ.get("CARETAKER_POLL_SECONDS", 15 * 60))
+
+def _ver(v) -> tuple:
+    """HA's YYYY.M[.P...] as (YYYY, M); anything else is (0, 0), which the gate refuses."""
+    if not isinstance(v, str):
+        return (0, 0)
+    parts = v.split(".")
+    try:
+        return (int(parts[0]), int("".join(c for c in parts[1] if c.isdigit()) or "x")) if len(parts) >= 2 else (0, 0)
+    except Exception:
+        return (0, 0)
+
+
+def _semver(v) -> tuple:
+    parts = (str(v).split(".") + ["0", "0", "0"])[:3]
+    try:
+        return tuple(int("".join(c for c in x if c.isdigit()) or 0) for x in parts)
+    except Exception:
+        return (0, 0, 0)
+
 
 TYPES = {
     "create_backup": {"risk": "none", "reversible": False},
@@ -86,6 +113,8 @@ def plan(raw: dict, now: datetime | None = None, seen: dict | None = None) -> li
     raw = _clean(raw)
     seen = seen if isinstance(seen, dict) else (None if seen is None else {})
     acts = []
+    if _ver(((raw.get("config") or {}) if isinstance(raw.get("config"), dict) else {}).get("version")) < MIN_HA:
+        return []  # unknown or too old: never propose writes
     states = {s["entity_id"]: s for s in raw.get("states") or []}
     entries = {e["entry_id"]: e for e in raw.get("config_entries") or []}
     registry = raw.get("entity_registry") or []
@@ -94,7 +123,8 @@ def plan(raw: dict, now: datetime | None = None, seen: dict | None = None) -> li
     last = _parse((raw.get("backup_info") or {}).get("last_completed_automatic_backup") or "")
     if raw.get("backup_info") is not None and (not last or now - last > timedelta(days=7)):
         acts.append(_act("create_backup", "Make a backup now",
-                         "Your last automatic backup is missing or more than a week old.", {}))
+                         "Your last automatic backup is missing or more than a week old. This uses your automatic-backup "
+                         "settings, so it counts toward how many backups you keep (the oldest may be replaced).", {}))
 
     # Integrations stuck retrying: a reload often clears it after a device comes back.
     for eid, e in entries.items():
@@ -150,6 +180,8 @@ def plan(raw: dict, now: datetime | None = None, seen: dict | None = None) -> li
             continue  # handled as an orphan above
         since = _parse((seen or {}).get(r["entity_id"]) or ("" if seen is not None else s.get("last_changed") or ""))
         if since and now - since >= timedelta(days=DEAD_DAYS):
+            if (refs is None and raw.get("_live")) or (refs or {}).get(r["entity_id"]):
+                continue  # still used somewhere (or we couldn't check): leave it visible
             dead.setdefault(r["config_entry_id"], []).append(r["entity_id"])
     for eid, ents in dead.items():
         ents = sorted(ents)[:MAX_PER_ACTION]
@@ -173,15 +205,48 @@ def _noisy_domains(raw: dict) -> set:
     return out
 
 
-def orphan_candidates(raw: dict) -> list[str]:
-    """Entities the planner would remove before reference/log checks."""
+def candidates(raw: dict, seen: dict | None = None) -> list[str]:
+    """Entities the planner would remove or disable before reference/log checks."""
     r = dict(raw, references={}, system_log=[])
-    return next((a["target"]["entity_ids"] for a in plan(r, seen={}) if a["type"] == "remove_orphans"), [])
+    r.pop("_live", None)
+    out = []
+    for a in plan(r, seen=seen if seen is not None else {}):
+        if a["type"] in ("remove_orphans", "disable_dead_entities"):
+            out += a["target"]["entity_ids"]
+    return sorted(set(out))
+
+
+orphan_candidates = candidates  # old name
 
 
 def public(a: dict) -> dict:
     """What the server is allowed to see about an action."""
     return scrub({k: a[k] for k in ("id", "type", "title", "why", "risk", "reversible")})
+
+
+# ---------- server policy (can only restrict) ----------
+def blocked(a: dict, policy: dict | None) -> str | None:
+    """Why the server's policy blocks this action right now, if it does."""
+    p = policy if isinstance(policy, dict) else {}
+    if p.get("paused"):
+        return p.get("reason") or "Caretaker fixes are paused for maintenance"
+    if a.get("type") in (p.get("disabled_types") or []):
+        return "This kind of fix is temporarily turned off"
+    if p.get("min_version") and _semver(VERSION) < _semver(p["min_version"]):
+        return f"Update the add-on to {p['min_version']} or newer to apply fixes"
+    return None
+
+
+def merge_policy(st: dict, got) -> None:
+    if isinstance(got, dict):
+        st["policy"] = {"paused": bool(got.get("paused")), "reason": str(got.get("reason") or "")[:200] or None,
+                        "disabled_types": [t for t in got.get("disabled_types") or [] if isinstance(t, str)][:10],
+                        "min_version": str(got["min_version"])[:20] if got.get("min_version") else None}
+
+
+def remote_today(st: dict) -> int:
+    cut = _now() - timedelta(days=1)
+    return sum(1 for l in st["log"] if l.get("by") != "sidebar" and l.get("changed") and (_parse(l.get("at")) or cut) > cut)
 
 
 # ---------- executing (writes) ----------
@@ -266,7 +331,7 @@ def api(path: str, key: str, body=None):
     req = urllib.request.Request(
         server_url() + path, method="POST" if body is not None else "GET",
         data=json.dumps(body).encode() if body is not None else None,
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "ha-healthcheck/0.2"},
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": f"ha-healthcheck/{VERSION}", "X-Addon-Version": VERSION},
     )
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read())
@@ -282,9 +347,9 @@ def run_check(key: str | None, raw: dict | None = None) -> dict:
         raw = collect()
         raw["_live"] = True
         try:
-            raw["references"] = references(orphan_candidates(raw))
+            raw["references"] = references(candidates(raw, load().get("seen")))
         except Exception:
-            traceback.print_exc()  # without references, keep() refuses all removals
+            traceback.print_exc()  # without references, the planner refuses removals and disables
     with LOCK:
         st = load()
         payload = build(raw)
@@ -302,6 +367,7 @@ def run_check(key: str | None, raw: dict | None = None) -> dict:
             try:
                 r = api("/api/caretaker/checkin", key, {**payload, "actions": [public(a) for a in acts]})
                 st.update(check_id=r.get("check_id"), synced=True, last_error=None)
+                merge_policy(st, r.get("policy"))
             except Exception as e:
                 busy = getattr(e, "code", None) == 429
                 st.update(synced=False, last_error="server busy, retrying" if busy else f"check-in failed: {str(e)[:150]}")  # loop retries
@@ -316,7 +382,7 @@ def apply(ids: list[str], key: str | None, source: str, raw: dict | None = None)
         raw = collect()
         raw["_live"] = True
         try:
-            raw["references"] = references(orphan_candidates(raw))
+            raw["references"] = references(candidates(raw, load().get("seen")))
         except Exception:
             traceback.print_exc()
     results = []
@@ -326,6 +392,12 @@ def apply(ids: list[str], key: str | None, source: str, raw: dict | None = None)
         for aid in ids:
             a = mine.get(aid)
             if not a:
+                continue
+            why = blocked(a, st.get("policy"))
+            if not why and source != "sidebar" and remote_today(st) >= MAX_REMOTE_PER_DAY:
+                why = "daily limit for email approvals reached; it will apply tomorrow"
+            if why:
+                results.append({"id": aid, "ok": False, "changed": 0, "error": why, "deferred": True})
                 continue
             try:
                 res = execute(a, raw, seen=st.get("seen"))
@@ -337,9 +409,10 @@ def apply(ids: list[str], key: str | None, source: str, raw: dict | None = None)
                 st["actions"] = [x for x in st["actions"] if x["id"] != aid]
             results.append({"id": aid, "ok": res.get("ok", False), "changed": res.get("changed", 0), "error": res.get("error")})
         save(st)
-    if key and st.get("check_id") and results:
+    sent = [r for r in results if not r.get("deferred")]
+    if key and st.get("check_id") and sent:
         try:
-            api("/api/caretaker/result", key, {"check_id": st["check_id"], "results": results})
+            api("/api/caretaker/result", key, {"check_id": st["check_id"], "results": sent})
         except Exception:
             traceback.print_exc()
     return results
@@ -354,7 +427,14 @@ def loop(key: str):
             if not last or _now() - last >= CHECK_EVERY or not st.get("synced", True):
                 st = run_check(key)
             if st.get("check_id") and st.get("actions"):
-                ok = (api(f"/api/caretaker/approved?check={st['check_id']}", key) or {}).get("approved")
+                got = api(f"/api/caretaker/approved?check={st['check_id']}", key) or {}
+                got = got if isinstance(got, dict) else {}
+                if "policy" in got:
+                    with LOCK:
+                        s2 = load()
+                        merge_policy(s2, got["policy"])
+                        save(s2)
+                ok = got.get("approved")
                 ok = [i for i in ok if isinstance(i, str) and len(i) == 12] if isinstance(ok, list) else []
                 if ok:
                     apply(ok, key, "email")

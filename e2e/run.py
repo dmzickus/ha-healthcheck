@@ -20,6 +20,7 @@ ADDON = ROOT / "ha_healthcheck"
 WORKER = ROOT / "worker"
 W, HA, UI = 8787, 18123, 18099
 ADMIN = "devadmin-0123456789"
+A_HDR = {"Authorization": f"Bearer {ADMIN}", "Content-Type": "application/json"}
 PERSIST = tempfile.mkdtemp(prefix="e2e-wrangler-")
 procs, ok = [], []
 
@@ -63,7 +64,7 @@ def start(cmd, cwd, env=None, log=None):
 
 
 def worker_up(log):
-    p = start(["npx", "wrangler", "dev", "--port", str(W), "--local", "--persist-to", PERSIST], WORKER, log=log)
+    p = start(["npx", "wrangler", "dev", "--port", str(W), "--local", "--persist-to", PERSIST, "--test-scheduled"], WORKER, log=log)
     assert wait(lambda: "$12/mo" in http(f"http://localhost:{W}/"), 90), "wrangler dev didn't start"
     return p
 
@@ -120,8 +121,17 @@ def main():
     st = http(f"http://localhost:{HA}/debug/state")
     step("opening the link (GET) changes nothing", st["log"] == [] and "<form" in page, st["log"])
 
-    # 3. Approve all -> add-on polls -> fake HA changes
+    # 3. Kill switch: pause, approve, nothing happens; unpause, it applies
+    http(f"http://localhost:{W}/api/admin/policy", {"paused": True, "reason": "E2E maintenance"}, headers=A_HDR)
     http(f"http://localhost:{W}/a/{links[-1]}", b"", method="POST")
+    time.sleep(7)
+    st = http(f"http://localhost:{HA}/debug/state")
+    step("paused: approved fixes are NOT applied", st["log"] == [], st["log"])
+    care = http(f"http://127.0.0.1:{UI}/caretaker")
+    step("paused: sidebar shows why", all(a.get("blocked") == "E2E maintenance" for a in care["actions"]), care["actions"])
+    http(f"http://localhost:{W}/api/admin/policy", {"paused": False}, headers=A_HDR)
+
+    # 4. Approved -> add-on polls -> fake HA changes
     st = wait(lambda: (lambda s: s if len(s["log"]) >= 3 else None)(http(f"http://localhost:{HA}/debug/state")), 30)
     step("approved fixes applied to HA within a poll", st and sorted(x[0] for x in st["log"]) == ["reload", "remove", "remove"], st and st["log"])
     removed = {x[1] for x in (st or {"log": []})["log"] if x[0] == "remove"}
@@ -132,7 +142,15 @@ def main():
     st2 = http(f"http://localhost:{HA}/debug/state")
     step("nothing applied twice", len(st2["log"]) == len(st["log"]), st2["log"])
 
-    # 4. Worker outage: add-on keeps working, retries, recovers
+    # 5. Cron (breaker + digest) runs without errors; stats reflect the fixes
+    r = urllib.request.urlopen(f"http://localhost:{W}/__scheduled?cron=17+*+*+*+*", timeout=20)
+    step("hourly cron runs", r.status == 200)
+    stats = http(f"http://localhost:{W}/api/admin/stats", headers=A_HDR)
+    fx = stats.get("fixes", {})
+    step("stats count applied fixes", fx.get("remove_orphans", {}).get("ok") == 1 and fx.get("reload_integration", {}).get("ok") == 1, fx)
+    step("breaker didn't trip on success", stats["policy"]["disabled_types"] == [], stats["policy"])
+
+    # 6. Worker outage: add-on keeps working, retries, recovers
     wp.terminate()
     wp.wait()
     r = http(f"http://127.0.0.1:{UI}/care-check", b"", method="POST")
@@ -144,7 +162,6 @@ def main():
     step("add-on re-syncs after the server comes back (within the 2-min rate limit)", care, "still erroring")
     step("old check id kept while unsynced, so earlier approvals still apply", care and care.get("last_check"))
 
-    # 5. Canceled subscription: add-on is told, keeps running
     return finish()
 
 

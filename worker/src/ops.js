@@ -1,0 +1,203 @@
+// Running Caretaker hands-off: kill switch, circuit breaker, events, ops digest, key recovery,
+// terms/privacy pages.
+//
+// KV (REPORTS):
+//   cfg:policy                    { paused, reason, disabled_types[], min_version, updated, by }
+//   evt:<YYYYMMDD>:<ms>:<rand>    { k: kind, ... }  (15-day TTL) kinds: signup, cancel, checkin, fix, recover, email_fail, breaker
+//   subemail:<sha256(email)>      <sub hash>
+//   rlr:<sha256(email)>           recovery rate limit
+// Vars: OPS_EMAIL (where alerts + digest go), DIGEST_HOUR_UTC (default 13 = 8am ET), STRIPE_PORTAL_LINK
+
+const EVT_TTL = 60 * 60 * 24 * 15;
+export const FIX_TYPES = ["create_backup", "reload_integration", "remove_orphans", "disable_dead_entities"];
+// Breaker: a fix type trips when, over the last 24h, it was tried at least this often and failed this share of the time.
+export const BREAKER = { minAttempts: 3, failRate: 0.34 };
+const rand = (n = 8) => [...crypto.getRandomValues(new Uint8Array(n))].map((x) => x.toString(16).padStart(2, "0")).join("");
+const day = (ms) => new Date(ms).toISOString().slice(0, 10).replace(/-/g, "");
+
+// ---------- policy (kill switch) ----------
+export async function getPolicy(env) {
+  try {
+    const p = JSON.parse((await env.REPORTS.get("cfg:policy")) || "{}");
+    return {
+      paused: !!p.paused,
+      reason: p.reason ? String(p.reason).slice(0, 200) : null,
+      disabled_types: Array.isArray(p.disabled_types) ? p.disabled_types.filter((t) => FIX_TYPES.includes(t)) : [],
+      min_version: typeof p.min_version === "string" && /^\d+\.\d+\.\d+$/.test(p.min_version) ? p.min_version : null,
+    };
+  } catch {
+    return { paused: true, reason: "Caretaker fixes are paused for maintenance", disabled_types: [], min_version: null }; // fail closed
+  }
+}
+
+export async function setPolicy(env, p, by = "admin") {
+  const clean = {
+    paused: !!p.paused,
+    reason: p.reason ? String(p.reason).slice(0, 200) : null,
+    disabled_types: [...new Set((p.disabled_types || []).filter((t) => FIX_TYPES.includes(t)))],
+    min_version: typeof p.min_version === "string" && /^\d+\.\d+\.\d+$/.test(p.min_version) ? p.min_version : null,
+    updated: Date.now(), by,
+  };
+  await env.REPORTS.put("cfg:policy", JSON.stringify(clean));
+  return clean;
+}
+
+export const semver = (v) => (String(v || "0.0.0").match(/^(\d+)\.(\d+)\.(\d+)/) || [0, 0, 0, 0]).slice(1).map(Number);
+export function versionTooOld(policy, addonVersion) {
+  if (!policy.min_version) return false;
+  const a = semver(addonVersion), b = semver(policy.min_version);
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return false;
+}
+
+// ---------- events ----------
+export async function event(env, k, data = {}, now = Date.now()) {
+  try {
+    await env.REPORTS.put(`evt:${day(now)}:${now}:${rand()}`, JSON.stringify({ k, at: now, ...data }), { expirationTtl: EVT_TTL });
+  } catch (e) {
+    console.error("event", e);
+  }
+}
+
+export async function events(env, sinceMs, now = Date.now()) {
+  const out = [];
+  for (let t = sinceMs - (sinceMs % 86400000); t <= now; t += 86400000) {
+    let cursor;
+    do {
+      const page = await env.REPORTS.list({ prefix: `evt:${day(t)}:`, cursor });
+      for (const k of page.keys) {
+        const ms = +k.name.split(":")[2];
+        if (ms >= sinceMs && ms <= now) {
+          const v = await env.REPORTS.get(k.name);
+          if (v) out.push(JSON.parse(v));
+        }
+      }
+      cursor = page.list_complete ? null : page.cursor;
+    } while (cursor);
+  }
+  return out;
+}
+
+// ---------- breaker ----------
+export function fixStats(evts) {
+  const s = {};
+  for (const e of evts) {
+    if (e.k !== "fix" || !FIX_TYPES.includes(e.t)) continue;
+    if (e.error === "no longer needed") continue; // a correct skip, not a failure
+    const x = (s[e.t] ||= { tried: 0, ok: 0, failed: 0, changed: 0, errors: {} });
+    x.tried++;
+    if (e.ok) { x.ok++; x.changed += e.changed || 0; } else { x.failed++; const m = String(e.error || "unknown").slice(0, 80); x.errors[m] = (x.errors[m] || 0) + 1; }
+  }
+  return s;
+}
+
+export async function runBreaker(env, ctx, now = Date.now()) {
+  const evts = await events(env, now - 86400000, now);
+  const stats = fixStats(evts);
+  const policy = await getPolicy(env);
+  const tripped = [];
+  for (const [t, x] of Object.entries(stats)) {
+    if (policy.disabled_types.includes(t)) continue;
+    if (x.tried >= BREAKER.minAttempts && x.failed / x.tried >= BREAKER.failRate) tripped.push([t, x]);
+  }
+  if (!tripped.length) return { tripped: [] };
+  await setPolicy(env, { ...policy, disabled_types: [...policy.disabled_types, ...tripped.map(([t]) => t)] }, "breaker");
+  for (const [t, x] of tripped) await event(env, "breaker", { t, tried: x.tried, failed: x.failed }, now);
+  const { sendEmail } = await import("./caretaker.js");
+  const body = tripped.map(([t, x]) => `<li><b>${t}</b>: ${x.failed}/${x.tried} failed in 24h. Top errors: ${Object.entries(x.errors).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([m, n]) => `${escHtml(m)} (${n})`).join("; ")}</li>`).join("");
+  if (env.OPS_EMAIL) {
+    await sendEmail(env, env.OPS_EMAIL, `⚠ Caretaker breaker: turned off ${tripped.map(([t]) => t).join(", ")}`,
+      `<p>The circuit breaker turned these fix types off for every customer:</p><ul>${body}</ul>
+       <p>Add-ons stop applying them on their next poll (≤15 min). Turn back on with <code>POST /api/admin/policy</code> once fixed.</p>`).catch((e) => console.error("alert", e));
+  }
+  return { tripped: tripped.map(([t]) => t) };
+}
+
+// ---------- digest ----------
+export async function subCounts(env) {
+  const c = { active: 0, canceled: 0, care: 0, care_plus: 0, mrr: 0 };
+  let cursor;
+  do {
+    const page = await env.REPORTS.list({ prefix: "sub:", cursor });
+    for (const k of page.keys) {
+      const m = k.metadata || JSON.parse((await env.REPORTS.get(k.name)) || "{}");
+      if (m.status === "active") {
+        c.active++;
+        c[m.plan] = (c[m.plan] || 0) + 1;
+        c.mrr += m.plan === "care_plus" ? 29 : 12;
+      } else c.canceled++;
+    }
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  return c;
+}
+
+export async function digest(env, now = Date.now()) {
+  const evts = await events(env, now - 86400000, now);
+  const n = (k) => evts.filter((e) => e.k === k).length;
+  const subs = await subCounts(env);
+  const stats = fixStats(evts);
+  const policy = await getPolicy(env);
+  const fixRows = FIX_TYPES.map((t) => { const x = stats[t] || { tried: 0, ok: 0, failed: 0, changed: 0 }; return `<tr><td>${t}</td><td>${x.ok}</td><td>${x.failed}</td><td>${x.changed}</td></tr>`; }).join("");
+  const attention = [];
+  if (policy.paused) attention.push(`Fixes are PAUSED: ${escHtml(policy.reason || "")}`);
+  if (policy.disabled_types.length) attention.push(`Turned off: ${policy.disabled_types.join(", ")}`);
+  if (n("breaker")) attention.push(`Breaker tripped ${n("breaker")}x`);
+  if (n("email_fail")) attention.push(`${n("email_fail")} emails failed to send (check Resend)`);
+  const html = `<div style="font-family:system-ui,sans-serif;line-height:1.5">
+<h2 style="margin:0">Caretaker, last 24h</h2>
+${attention.length ? `<p style="color:#b00"><b>Needs you:</b><br>${attention.join("<br>")}</p>` : "<p>Nothing needs you.</p>"}
+<p><b>${subs.active}</b> active (${subs.care || 0} Caretaker, ${subs.care_plus || 0} Caretaker+) · ~$${subs.mrr}/mo · ${n("signup")} new · ${n("cancel")} canceled · ${n("checkin")} check-ins · ${n("recover")} key recoveries</p>
+<table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>Fix</th><th>Applied</th><th>Failed</th><th>Entities changed</th></tr>${fixRows}</table></div>`;
+  const subject = `${attention.length ? "⚠ " : ""}Caretaker: ${subs.active} active, ${n("signup")} new, ${n("checkin")} check-ins`;
+  return { subject, html, attention, subs, stats, counts: { signup: n("signup"), cancel: n("cancel"), checkin: n("checkin") } };
+}
+
+export async function scheduled(env, ctx, now = Date.now()) {
+  const out = { breaker: await runBreaker(env, ctx, now) };
+  const hour = new Date(now).getUTCHours();
+  if (env.OPS_EMAIL && hour === Number(env.DIGEST_HOUR_UTC ?? 13)) {
+    const d = await digest(env, now);
+    const { sendEmail } = await import("./caretaker.js");
+    await sendEmail(env, env.OPS_EMAIL, d.subject, d.html).catch((e) => console.error("digest", e));
+    out.digest = d.subject;
+  }
+  return out;
+}
+
+// ---------- pages ----------
+export function escHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+export function shell(title, body) {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title>
+<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:2rem auto;padding:0 1rem;line-height:1.6}input,button{font-size:1rem;padding:.6rem}
+button{border:0;border-radius:8px;background:#0b6bcb;color:#fff;cursor:pointer}h2{margin-top:1.6rem}</style></head><body>${body}
+<p style="margin-top:2rem"><small><a href="/">Home</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/key">Lost your key?</a></small></p></body></html>`;
+}
+
+export function termsPage(env) {
+  const builds = env.BUILDS_EMAIL || "builds@spotty-connection.fun";
+  return shell("Terms", `<h1>Terms of Service</h1><p><small>Last updated 2026-12-18</small></p>
+<h2>What you get</h2><p>HA Health Check reports on your Home Assistant setup. Caretaker ($12/month) runs a check every week and offers fixes; Caretaker+ ($29/month) adds one fix a month done by a person, by email. Custom builds are quoted separately.</p>
+<h2>Fixes only happen when you approve them</h2><p>Caretaker never changes your system on its own. Each fix runs only after you approve it, by email or in the add-on. Fix types are limited to: making a backup, reloading a stuck integration, removing entities that no longer exist and nothing uses, and disabling entities that have been unavailable for 14+ days (which you can undo). The add-on re-checks each fix right before it runs and skips anything that's no longer needed.</p>
+<h2>Your responsibilities</h2><p>Keep your own backups. Read a fix before approving it. Anyone who can open your approval emails can approve fixes, so don't forward them. One subscription covers one Home Assistant installation.</p>
+<h2>No warranty; limited liability</h2><p>The service is provided "as is", without warranties of any kind. To the extent the law allows, we are not liable for indirect or consequential damages, including lost data or device downtime, and our total liability is limited to what you paid in the 3 months before the claim.</p>
+<h2>Billing and cancelling</h2><p>Billed monthly through Stripe. Cancel anytime from the "Manage subscription" link in any email${env.STRIPE_PORTAL_LINK ? ` or <a href="${escHtml(env.STRIPE_PORTAL_LINK)}">here</a>` : ""}; you keep access until the end of the paid month. No refunds for partial months, except where the law requires them.</p>
+<h2>Changes and contact</h2><p>We may pause fixes for everyone at any time (for example, if a Home Assistant release changes something). We'll email you before changing these terms. Questions: <a href="mailto:${builds}">${builds}</a>.</p>`);
+}
+
+export function privacyPage(env) {
+  return shell("Privacy", `<h1>Privacy</h1>
+<p>The add-on only reads your setup. It sends a <b>scrubbed summary</b>: counts, integration names, versions and findings. It never sends your access token, IP addresses, locations, names of people or anything from your camera or history. You can preview exactly what's sent in the add-on before anything leaves your network.</p>
+<p><b>Caretaker</b> also sends the titles of proposed fixes. Which entities and integrations a fix touches stays on your machine.</p>
+<p><b>What we keep:</b> your email and subscription status (for as long as you subscribe), check results and fix outcomes (60 days), and Stripe's billing records. We don't sell or share data. Emails are sent through Resend; payments go through Stripe.</p>
+<p><b>Delete your data:</b> cancel and email ${escHtml(env.BUILDS_EMAIL || "builds@spotty-connection.fun")}; we delete it within 30 days.</p>`);
+}
+
+export function keyPage(msg = "") {
+  return shell("Lost your key", `<h1>Lost your Caretaker key?</h1>
+<p>Enter the email you subscribed with. We'll send a new key, and the old one stops working.</p>
+<form method="post" action="/key"><input name="email" type="email" required placeholder="you@example.com" autocomplete="email"> <button>Send new key</button></form>
+${msg ? `<p><b>${escHtml(msg)}</b></p>` : ""}`);
+}

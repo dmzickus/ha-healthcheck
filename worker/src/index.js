@@ -9,6 +9,7 @@
 // Caretaker (subscriptions + approvals) lives in caretaker.js.
 
 import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
+import { scheduled as opsScheduled } from "./ops.js";
 
 import { verdicts, renderRadar } from "./radar.js";
 
@@ -17,6 +18,9 @@ const MAX_BODY = 256 * 1024;
 const SEV = { critical: 0, high: 1, medium: 2, low: 3 };
 
 export default {
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(opsScheduled(env, ctx, controller.scheduledTime || Date.now()));
+  },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     try {
@@ -244,7 +248,8 @@ function landing(env = {}) {
   <div class="plan"><h3>${PLANS.care.name}</h3><p class="price">$${PLANS.care.price}/mo</p><p>Weekly check by email. One-tap fixes: backups, stuck integrations, leftover and dead entities. Nothing changes until you approve it.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
   <div class="plan"><h3>${PLANS.care_plus.name}</h3><p class="price">$${PLANS.care_plus.price}/mo</p><p>Everything in Caretaker, plus one human fix a month for the things buttons can't fix.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
   </div>
-  <p><b>Custom builds</b> (new automations, dashboards, ESP32 devices): email <a href="mailto:${builds}">${builds}</a> for a quote.</p>`;
+  <p><b>Custom builds</b> (new automations, dashboards, ESP32 devices): email <a href="mailto:${builds}">${builds}</a> for a quote.</p>
+  <p><small>${env.STRIPE_PORTAL_LINK ? `<a href="${esc(env.STRIPE_PORTAL_LINK)}">Manage subscription</a> · ` : ""}<a href="/key">Lost your key?</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></small></p>`;
   return landingBase().replace("<!--pricing-->", pricing);
 }
 

@@ -25,6 +25,8 @@ proposed, every fix is re-checked right before it runs, removals skip anything r
 automation, script, scene, helper or dashboard (or whose integration is logging errors), and
 "dead" is measured by Caretaker's own first-seen time because restarts reset `last_changed`.
 
+Running it hands-off (kill switch, breaker, digest, setup): see [DEPLOY.md](DEPLOY.md). Tests: [TESTING.md](TESTING.md).
+
 ## Standalone (Container / Core installs)
 ```bash
 git clone https://github.com/dmzickus/ha-healthcheck && cd ha-healthcheck

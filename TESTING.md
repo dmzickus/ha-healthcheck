@@ -66,7 +66,17 @@ E2E_PREBUILT=1 python3 e2e/run.py --docker   # same, add-on from its image
 ```
 Needs `pip install hypothesis pytest pyyaml websockets` for the Python suites.
 
-## Results (2026-12-18)
+## Results (2026-12-18, v0.4.0 hands-off release)
+| Suite | Result |
+|---|---|
+| Python: planner fuzz, executor safety, fake HA, guardrails (version gate, references for disables, kill switch, daily cap), config lint | 58/58 |
+| Worker: unit, security, ops (kill switch, min version, breaker, digest, cron, key recovery, lifecycle emails, pages) | 43/43 |
+| E2E, add-on as process | 23/23 |
+| E2E, add-on built on the real HA base image (`amd64-base-python:3.12-alpine3.20`), incl. pause/unpause and cron | 24/24 |
+
+Build the image with `--build-arg BUILD_FROM=ghcr.io/home-assistant/amd64-base-python:3.12-alpine3.20` to match the Supervisor.
+
+## Earlier results (v0.3.0)
 | Suite | Result |
 |---|---|
 | A. Planner properties (~1,500 random installs + junk + 5k-entity perf) | 4/4 |
