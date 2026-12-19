@@ -9,7 +9,7 @@
 // Vars: OPS_EMAIL (where alerts + digest go), DIGEST_HOUR_UTC (default 13 = 8am ET), STRIPE_PORTAL_LINK
 
 const EVT_TTL = 60 * 60 * 24 * 15;
-export const FIX_TYPES = ["create_backup", "reload_integration", "remove_orphans", "disable_dead_entities"];
+export const FIX_TYPES = ["create_backup", "reload_integration", "remove_orphans", "disable_dead_entities", "restart_container", "retry_immich_jobs", "run_jellyfin_task", "arr_backup", "prune_images"];
 // Breaker: a fix type trips when, over the last 24h, it was tried at least this often and failed this share of the time.
 export const BREAKER = { minAttempts: 3, failRate: 0.34 };
 const rand = (n = 8) => [...crypto.getRandomValues(new Uint8Array(n))].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -24,9 +24,10 @@ export async function getPolicy(env) {
       reason: p.reason ? String(p.reason).slice(0, 200) : null,
       disabled_types: Array.isArray(p.disabled_types) ? p.disabled_types.filter((t) => FIX_TYPES.includes(t)) : [],
       min_version: typeof p.min_version === "string" && /^\d+\.\d+\.\d+$/.test(p.min_version) ? p.min_version : null,
+      min_stack_version: typeof p.min_stack_version === "string" && /^\d+\.\d+\.\d+$/.test(p.min_stack_version) ? p.min_stack_version : null,
     };
   } catch {
-    return { paused: true, reason: "Caretaker fixes are paused for maintenance", disabled_types: [], min_version: null }; // fail closed
+    return { paused: true, reason: "Caretaker fixes are paused for maintenance", disabled_types: [], min_version: null, min_stack_version: null }; // fail closed
   }
 }
 
@@ -36,6 +37,7 @@ export async function setPolicy(env, p, by = "admin") {
     reason: p.reason ? String(p.reason).slice(0, 200) : null,
     disabled_types: [...new Set((p.disabled_types || []).filter((t) => FIX_TYPES.includes(t)))],
     min_version: typeof p.min_version === "string" && /^\d+\.\d+\.\d+$/.test(p.min_version) ? p.min_version : null,
+    min_stack_version: typeof p.min_stack_version === "string" && /^\d+\.\d+\.\d+$/.test(p.min_stack_version) ? p.min_stack_version : null,
     updated: Date.now(), by,
   };
   await env.REPORTS.put("cfg:policy", JSON.stringify(clean));

@@ -27,6 +27,9 @@ automation, script, scene, helper or dashboard (or whose integration is logging 
 
 Running it hands-off (kill switch, breaker, digest, setup): see [DEPLOY.md](DEPLOY.md). Tests: [TESTING.md](TESTING.md).
 
+## Stack Check (Docker, Immich, Jellyfin, *arr)
+The same idea for a self-hosted Docker stack: see [stack_check/](stack_check/README.md).
+
 ## Standalone (Container / Core installs)
 ```bash
 git clone https://github.com/dmzickus/ha-healthcheck && cd ha-healthcheck

@@ -1,0 +1,10 @@
+# Lets Caretaker run the fixes you approve: restart a container (always) and, only if you also set
+# STACK_ALLOW_PRUNE=1 in .env, delete dangling images. Nothing else gets write access.
+services:
+  socket-proxy:
+    command:
+      - -loglevel=warn
+      - -listenip=0.0.0.0
+      - -allowfrom=stack-check
+      - -allowGET=/(v[0-9.]+/)?(_ping|version|info|images/json|system/df|containers/json|containers/[a-zA-Z0-9_.-]+/json)
+      - -allowPOST=/(v[0-9.]+/)?(containers/[a-zA-Z0-9_.-]+/restart|images/prune)

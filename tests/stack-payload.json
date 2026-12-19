@@ -1,0 +1,321 @@
+{
+  "schema": 1,
+  "kind": "stack",
+  "generated_at": "2026-12-19T01:55:48+00:00",
+  "analysis": {
+    "score": 20,
+    "container_count": 11,
+    "running_count": 10,
+    "unhealthy_count": 1,
+    "services": {
+      "immich": "2.1.0",
+      "jellyfin": "10.10.7",
+      "sonarr": "4.0.10.2544",
+      "radarr": "5.26.2.10099"
+    },
+    "docker_version": "29.1.0",
+    "findings": [
+      {
+        "severity": "critical",
+        "title": "Immich database backups are turned off",
+        "detail": "Albums, faces and metadata would be lost with the database.",
+        "fix": "Administration > Settings > Backup Settings: enable database dumps, then copy them off this machine.",
+        "area": "backups"
+      },
+      {
+        "severity": "high",
+        "title": "1 container crash-looping",
+        "detail": "download client",
+        "fix": "Check `docker logs <container> --tail 100`. Common causes: a bad config value, a missing volume, or a dependency that isn't up yet (add depends_on with condition: service_healthy).",
+        "area": "containers"
+      },
+      {
+        "severity": "high",
+        "title": "1 container failing healthchecks",
+        "detail": "Radarr",
+        "fix": "`docker inspect --format '{{json .State.Health}}' <container>` shows the failing probe. A restart often clears it; if it comes back, the logs say why.",
+        "area": "containers"
+      },
+      {
+        "severity": "high",
+        "title": "1 container killed for running out of memory",
+        "detail": "Prowlarr",
+        "fix": "Raise mem_limit for it (or remove the limit), or find what's leaking. OOM kills during imports or scans corrupt databases.",
+        "area": "containers"
+      },
+      {
+        "severity": "high",
+        "title": "1 container stopped with an error",
+        "detail": "Immich ML",
+        "fix": "They have a restart policy but are down. `docker logs` shows the last error; `docker compose up -d` brings them back once fixed.",
+        "area": "containers"
+      },
+      {
+        "severity": "high",
+        "title": "1 database/API port open to the whole network",
+        "detail": "Postgres (Immich Postgres)",
+        "fix": "Apps reach their database over the compose network, so the port doesn't need publishing. Delete the ports: entry, or bind it to 127.0.0.1.",
+        "area": "security"
+      },
+      {
+        "severity": "high",
+        "title": "Immich machine learning is down",
+        "detail": "Smart search, face recognition and duplicate detection stop working, and their jobs pile up as failed.",
+        "fix": "Restart the immich_machine_learning container and check its logs; it often runs out of memory on first model download.",
+        "area": "immich"
+      },
+      {
+        "severity": "high",
+        "title": "Photo storage 91% full",
+        "detail": "Uploads fail and the database can corrupt when the disk fills.",
+        "fix": "Free space or move UPLOAD_LOCATION to a bigger disk; check Administration > Storage Template isn't duplicating files.",
+        "area": "immich"
+      },
+      {
+        "severity": "high",
+        "title": "1 Jellyfin plugin broken",
+        "detail": "Trailers4Jellyfin (Malfunctioned)",
+        "fix": "Update or uninstall them in Dashboard > Plugins. A broken plugin can stop playback or scans after an upgrade.",
+        "area": "jellyfin"
+      },
+      {
+        "severity": "high",
+        "title": "Sonarr: 1 library item point at a missing root folder",
+        "detail": "Sonarr health check (error).",
+        "fix": "Check the media volume is mounted in the container, or move those items to an existing root folder.",
+        "area": "arr"
+      },
+      {
+        "severity": "high",
+        "title": "Radarr: 1 library item point at a missing root folder",
+        "detail": "Radarr health check (error).",
+        "fix": "Check the media volume is mounted in the container, or move those items to an existing root folder.",
+        "area": "arr"
+      },
+      {
+        "severity": "high",
+        "title": "Media disk 7% free (1000.0 GB)",
+        "detail": "Reported by Radarr.",
+        "fix": "Downloads and imports fail when it fills. Delete watched or unwanted media, tighten quality profiles, or add a disk.",
+        "area": "storage"
+      },
+      {
+        "severity": "medium",
+        "title": "Immich runs on a floating tag",
+        "detail": "Immich, Immich ML",
+        "fix": "Immich ships breaking changes often and the server, ML and database must match. Pin IMMICH_VERSION to a specific release (e.g. v2.x.y) and update deliberately.",
+        "area": "updates"
+      },
+      {
+        "severity": "medium",
+        "title": "1 app can control Docker",
+        "detail": "custom app 2df6e9",
+        "fix": "Mounting docker.sock gives root on the host. Remove it, or put a docker-socket-proxy in front with only the permissions the app needs.",
+        "area": "security"
+      },
+      {
+        "severity": "medium",
+        "title": "1 container running privileged",
+        "detail": "Jellyfin",
+        "fix": "privileged: true disables isolation. For GPU transcoding, pass just the device (devices: - /dev/dri:/dev/dri) instead.",
+        "area": "security"
+      },
+      {
+        "severity": "medium",
+        "title": "312 failed Immich jobs",
+        "detail": "smartSearch: 300, thumbnailGeneration: 12",
+        "fix": "Administration > Jobs: run the failed queues again ('Missing'). Failures in thumbnail or metadata jobs usually mean unreadable files or the ML container was down.",
+        "area": "immich"
+      },
+      {
+        "severity": "medium",
+        "title": "1 Immich queue stuck",
+        "detail": "smartSearch",
+        "fix": "Lots waiting, nothing running. Restart immich_server; if it persists, check Redis/Valkey is healthy.",
+        "area": "immich"
+      },
+      {
+        "severity": "medium",
+        "title": "Jellyfin is waiting for a restart",
+        "detail": "Plugin or setting changes don't apply until it restarts.",
+        "fix": "Restart the jellyfin container when nobody is watching.",
+        "area": "jellyfin"
+      },
+      {
+        "severity": "medium",
+        "title": "1 Jellyfin scheduled task failed last run",
+        "detail": "Scan Media Library",
+        "fix": "Dashboard > Scheduled Tasks, run it again and check Dashboard > Logs. Library scan failures are usually a missing mount or permissions.",
+        "area": "jellyfin"
+      },
+      {
+        "severity": "medium",
+        "title": "Sonarr: 3 indexers temporarily disabled after failures",
+        "detail": "Sonarr health check (warning).",
+        "fix": "Open Settings > Indexers (or Prowlarr) and test each one. If the site is down, wait; if it blocks your IP, route the app through your VPN or use a FlareSolverr proxy.",
+        "area": "arr"
+      },
+      {
+        "severity": "medium",
+        "title": "Sonarr: Sonarr health check: SomeNewCheck",
+        "detail": "Sonarr health check (warning).",
+        "fix": "Open Sonarr > System > Status to see the full message.",
+        "area": "arr"
+      },
+      {
+        "severity": "medium",
+        "title": "Sonarr: 4 downloads stuck in the queue",
+        "detail": "4 warning, 0 error.",
+        "fix": "Activity > Queue in Sonarr. Usually an import blocked by a path mismatch or a sample/unsupported file; fix the cause, then remove and blocklist the rest. Cleanuparr can automate this.",
+        "area": "arr"
+      },
+      {
+        "severity": "medium",
+        "title": "Sonarr: no recent built-in backup",
+        "detail": "Last backup: 30 days ago.",
+        "fix": "System > Backup > Backup Now, and make sure the Backups folder in its config volume is copied off this machine.",
+        "area": "backups"
+      },
+      {
+        "severity": "medium",
+        "title": "Radarr: 3 indexers temporarily disabled after failures",
+        "detail": "Radarr health check (warning).",
+        "fix": "Open Settings > Indexers (or Prowlarr) and test each one. If the site is down, wait; if it blocks your IP, route the app through your VPN or use a FlareSolverr proxy.",
+        "area": "arr"
+      },
+      {
+        "severity": "medium",
+        "title": "Radarr: Radarr health check: SomeNewCheck",
+        "detail": "Radarr health check (warning).",
+        "fix": "Open Radarr > System > Status to see the full message.",
+        "area": "arr"
+      },
+      {
+        "severity": "medium",
+        "title": "Radarr: 4 downloads stuck in the queue",
+        "detail": "4 warning, 0 error.",
+        "fix": "Activity > Queue in Radarr. Usually an import blocked by a path mismatch or a sample/unsupported file; fix the cause, then remove and blocklist the rest. Cleanuparr can automate this.",
+        "area": "arr"
+      },
+      {
+        "severity": "medium",
+        "title": "Radarr: no recent built-in backup",
+        "detail": "Last backup: 30 days ago.",
+        "fix": "System > Backup > Backup Now, and make sure the Backups folder in its config volume is copied off this machine.",
+        "area": "backups"
+      },
+      {
+        "severity": "medium",
+        "title": "immich: 2 releases behind, with breaking changes",
+        "detail": "Running 2.1.0, latest 3.0.0. Breaking changes in 3.0.0.",
+        "fix": "Read the breaking changes in Stack Radar below before pulling the new image.",
+        "area": "updates"
+      },
+      {
+        "severity": "medium",
+        "title": "jellyfin: 1 release behind, with breaking changes",
+        "detail": "Running 10.10.7, latest 10.11.5. Breaking changes in 10.11.5.",
+        "fix": "Read the breaking changes in Stack Radar below before pulling the new image.",
+        "area": "updates"
+      },
+      {
+        "severity": "low",
+        "title": "2 images older than 6 months",
+        "detail": "Jellyfin (13 mo), VPN (13 mo)",
+        "fix": "Old images miss security and bug fixes. Check each app's release notes (see Stack Radar below), then `docker compose pull && docker compose up -d`.",
+        "area": "updates"
+      },
+      {
+        "severity": "low",
+        "title": "1 tool have read-write Docker access",
+        "detail": "Homepage",
+        "fix": "Fine if you use them to manage containers. If they only watch, switch to a read-only socket proxy.",
+        "area": "security"
+      },
+      {
+        "severity": "low",
+        "title": "7 services have no healthcheck",
+        "detail": "Homepage, Jellyfin, Prowlarr, Radarr, Sonarr, VPN, download client",
+        "fix": "Without one, Docker (and Caretaker) can't tell a hung app from a working one. Add a healthcheck: block that curls the app's status URL.",
+        "area": "containers"
+      },
+      {
+        "severity": "low",
+        "title": "Docker is holding space you can reclaim",
+        "detail": "5.0 GB of old images; 1 unused volume(s), 3.0 GB",
+        "fix": "`docker image prune` for old images, `docker builder prune` for build cache. Check unused volumes with `docker volume ls -f dangling=true` before removing: they can hold data.",
+        "area": "cleanup"
+      },
+      {
+        "severity": "low",
+        "title": "1 Immich queue paused",
+        "detail": "library",
+        "fix": "Resume them in Administration > Jobs unless you paused them on purpose.",
+        "area": "immich"
+      },
+      {
+        "severity": "low",
+        "title": "radarr: 3 releases behind",
+        "detail": "Running 5.26.2.10099, latest <ip>.",
+        "fix": "No breaking changes flagged. Pull the new image when convenient.",
+        "area": "updates"
+      }
+    ]
+  },
+  "stack_radar": {
+    "immich": {
+      "running": "2.1.0",
+      "latest": "3.0.0",
+      "behind": 2,
+      "verdict": "read_first",
+      "breaking_in": [
+        "3.0.0"
+      ],
+      "notes": {
+        "3.0.0": [
+          "The `IMMICH_MACHINE_LEARNING_URL` default changed"
+        ]
+      },
+      "url": "https://github.com/immich-app/immich/releases"
+    },
+    "jellyfin": {
+      "running": "10.10.7",
+      "latest": "10.11.5",
+      "behind": 1,
+      "verdict": "read_first",
+      "breaking_in": [
+        "10.11.5"
+      ],
+      "notes": {
+        "10.11.5": [
+          "Minimum client versions raised"
+        ]
+      },
+      "url": "https://github.com/jellyfin/jellyfin/releases"
+    },
+    "sonarr": {
+      "running": "4.0.10.2544",
+      "latest": "4.0.10.2544",
+      "behind": 0,
+      "verdict": "current"
+    },
+    "radarr": {
+      "running": "5.26.2.10099",
+      "latest": "<ip>",
+      "behind": 3,
+      "verdict": "behind",
+      "breaking_in": [],
+      "notes": {},
+      "url": "https://github.com/Radarr/Radarr/releases"
+    }
+  },
+  "coverage": {
+    "docker": true,
+    "immich": true,
+    "jellyfin": true,
+    "arr": [
+      "radarr",
+      "sonarr"
+    ]
+  }
+}

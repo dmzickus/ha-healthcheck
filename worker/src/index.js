@@ -55,7 +55,9 @@ async function submit(req, env, ctx, url) {
   if (!a) return json({ error: "Unrecognised payload" }, 400);
 
   const id = crypto.randomUUID();
-  const rec = { analysis: a, update_radar: radarSection(body.update_radar), created: Date.now(), paid: env.FREE_MODE === "1", report: null };
+  const rec = a.kind === "stack"
+    ? { analysis: a, stack_radar: stackRadar(body.stack_radar), created: Date.now(), paid: env.FREE_MODE === "1", report: null }
+    : { analysis: a, update_radar: radarSection(body.update_radar), created: Date.now(), paid: env.FREE_MODE === "1", report: null };
   await env.REPORTS.put(`r:${id}`, JSON.stringify(rec), { expirationTtl: TTL });
   if (rec.paid) ctx.waitUntil(generate(id, env));
 
@@ -100,22 +102,69 @@ export function radarSection(ur) {
 }
 
 export function validate(body) {
-  if (!body || body.schema !== 1 || typeof body.analysis !== "object") return null;
+  if (!body || body.schema !== 1 || !body.analysis || typeof body.analysis !== "object") return null;
   const a = body.analysis;
   if (typeof a.score !== "number" || !Array.isArray(a.findings) || a.findings.length > 200) return null;
   const str = (v, n) => String(v ?? "").slice(0, n);
+  const findings = a.findings
+    .filter((f) => f && SEV[f.severity] !== undefined)
+    .map((f) => ({ severity: f.severity, title: str(f.title, 200), detail: str(f.detail, 600), fix: str(f.fix, 600), area: str(f.area, 40) }))
+    .sort((x, y) => SEV[x.severity] - SEV[y.severity]);
+  const score = Math.max(0, Math.min(100, Math.round(a.score)));
+  if (body.kind === "stack") {
+    const services = {};
+    if (a.services && typeof a.services === "object")
+      for (const [k, v] of Object.entries(a.services).slice(0, 20)) if (RADAR_APPS.has(k)) services[k] = str(v, 40);
+    return {
+      kind: "stack", score, findings, services, docker_version: str(a.docker_version, 20),
+      container_count: +a.container_count || 0, running_count: +a.running_count || 0, unhealthy_count: +a.unhealthy_count || 0,
+    };
+  }
   return {
     version: str(a.version, 20),
-    score: Math.max(0, Math.min(100, Math.round(a.score))),
+    score,
     entity_count: +a.entity_count || 0,
     unavailable_count: +a.unavailable_count || 0,
     integration_count: +a.integration_count || 0,
     automation_count: +a.automation_count || 0,
-    findings: a.findings
-      .filter((f) => f && SEV[f.severity] !== undefined)
-      .map((f) => ({ severity: f.severity, title: str(f.title, 200), detail: str(f.detail, 600), fix: str(f.fix, 600), area: str(f.area, 40) }))
-      .sort((x, y) => SEV[x.severity] - SEV[y.severity]),
+    findings,
   };
+}
+
+// Stack Radar: public release-note facts per known app. Bounded, known keys only.
+export const RADAR_APPS = new Set(["immich", "jellyfin", "sonarr", "radarr", "lidarr", "prowlarr", "readarr"]);
+const VERDICTS = new Set(["current", "behind", "read_first", "unknown"]);
+export function stackRadar(sr) {
+  if (!sr || typeof sr !== "object" || Array.isArray(sr)) return null;
+  const s = (v, n) => String(v ?? "").slice(0, n);
+  const out = {};
+  for (const [app, r] of Object.entries(sr).slice(0, 10)) {
+    if (!RADAR_APPS.has(app) || !r || typeof r !== "object" || !VERDICTS.has(r.verdict)) continue;
+    const notes = {};
+    if (r.notes && typeof r.notes === "object")
+      for (const [v, ns] of Object.entries(r.notes).slice(0, 6)) if (Array.isArray(ns)) notes[s(v, 40)] = ns.slice(0, 5).map((n) => s(n, 240));
+    out[app] = {
+      verdict: r.verdict, running: s(r.running, 40), latest: s(r.latest, 40), behind: Number.isInteger(r.behind) ? r.behind : 0,
+      breaking_in: Array.isArray(r.breaking_in) ? r.breaking_in.slice(0, 10).map((v) => s(v, 40)) : [],
+      notes, url: typeof r.url === "string" && r.url.startsWith("https://github.com/") ? s(r.url, 120) : null,
+    };
+  }
+  return out;
+}
+
+function stackRadarHtml(sr) {
+  if (!sr || !Object.keys(sr).length) return "";
+  const rows = Object.entries(sr).map(([app, r]) => {
+    const link = (t) => (r.url ? `<a href="${esc(r.url)}">${t}</a>` : t);
+    if (r.verdict === "current") return `<li><b>${esc(app)}</b> ${esc(r.running)}: up to date</li>`;
+    if (r.verdict === "behind") return `<li><b>${esc(app)}</b> ${esc(r.running)} → ${link(esc(r.latest))}: ${r.behind} behind, safe to pull</li>`;
+    if (r.verdict === "read_first") {
+      const notes = Object.entries(r.notes).map(([v, ns]) => `<li>${esc(v)}<ul>${ns.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></li>`).join("");
+      return `<li><b>${esc(app)}</b> ${esc(r.running)} → ${link(esc(r.latest))}: <b>read first</b><ul>${notes}</ul></li>`;
+    }
+    return `<li><b>${esc(app)}</b> ${esc(r.running)}: couldn't check releases</li>`;
+  }).join("");
+  return `<h2>Stack Radar: safe to update?</h2><ul>${rows}</ul>`;
 }
 
 export function summary(a) {
@@ -182,6 +231,20 @@ Be specific and practical. Never invent problems that aren't in the findings. No
 FINDINGS:
 `;
 
+const STACK_PROMPT = `You are a senior self-hosting consultant writing a paid health report for someone's Docker host
+(Immich, Jellyfin, the *arr apps and friends). Below are machine-generated findings and "Stack Radar" release facts (JSON).
+Write a clear Markdown report:
+1. A 2-3 sentence summary with the score and the single most important thing to do.
+2. "Fix first" (critical/high), "Worth fixing" (medium), "Housekeeping" (low): what's wrong, why it matters, and exact steps
+   (docker compose snippets or the app's current UI path). Group related findings.
+3. "Updating safely": for each app in Stack Radar that's behind, say whether to pull now or what to read first, using only the notes given.
+4. "What's in good shape": only things the data supports.
+Be specific and practical. Never invent problems or release notes that aren't in the data. Never ask for or mention media titles,
+indexers or trackers. No filler.
+
+DATA:
+`;
+
 export async function generate(id, env, fetchImpl = fetch) {
   const key = `r:${id}`;
   const rec = JSON.parse((await env.REPORTS.get(key)) || "null");
@@ -192,7 +255,9 @@ export async function generate(id, env, fetchImpl = fetch) {
     body: JSON.stringify({
       model: env.MODEL || "claude-sonnet-5-5",
       max_tokens: 4000,
-      messages: [{ role: "user", content: PROMPT + JSON.stringify(rec.analysis) }],
+      messages: [{ role: "user", content: rec.analysis.kind === "stack"
+        ? STACK_PROMPT + JSON.stringify({ findings: rec.analysis, stack_radar: rec.stack_radar })
+        : PROMPT + JSON.stringify(rec.analysis) }],
     }),
   });
   if (!res.ok) {
@@ -225,10 +290,12 @@ async function view(id, env) {
   if (!rec) return html(page("Not found", "<p>This report doesn't exist or has expired.</p>"), 404);
   const s = summary(rec.analysis);
   // Free part of every report: is it safe to update? (code-only verdicts, no AI)
-  const radar = rec.update_radar ? renderRadar(verdicts(rec.update_radar, await radarBundle(env)), esc) : "";
-  const head = `<h1>Score ${s.score}/100</h1>
+  const stack = rec.analysis.kind === "stack";
+  const radar = stack ? stackRadarHtml(rec.stack_radar)
+    : rec.update_radar ? renderRadar(verdicts(rec.update_radar, await radarBundle(env)), esc) : "";
+  const head = `<h1>${stack ? "Stack score" : "Score"} ${s.score}/100</h1>
     <p>${s.counts.critical + s.counts.high} to fix first · ${s.counts.medium} worth fixing · ${s.counts.low} housekeeping</p>${radar}`;
-  if (rec.report) return html(page("Your Health Report", head + `<article>${markdown(rec.report)}</article>`));
+  if (rec.report) return html(page(stack ? "Your Stack Report" : "Your Health Report", head + `<article>${markdown(rec.report)}</article>`));
   const top = `<h2>Top issues</h2><ul>${s.top.map((t) => `<li><b>${esc(t.severity)}</b> · ${esc(t.title)}</li>`).join("")}</ul>`;
   if (rec.paid) {
     if (rec.error) { await generate(id, env); }
@@ -236,7 +303,7 @@ async function view(id, env) {
   }
   const pay = checkoutUrl(env, id);
   const cta = pay ? `<p><a class="btn" href="${esc(pay)}">Get the full report with step-by-step fixes</a></p>` : `<p>Payments aren't set up yet.</p>`;
-  return html(page("Your Health Check", head + top + cta));
+  return html(page(stack ? "Your Stack Check" : "Your Health Check", head + top + cta));
 }
 
 function landing(env = {}) {
@@ -263,7 +330,12 @@ function landingBase() {
   <li>You see <b>exactly what will be sent</b> before anything leaves, and secrets, IPs, emails and locations are stripped first.</li>
   <li>The collector is <a href="https://github.com/dmzickus/ha-healthcheck">open source</a>. Read it before you run it.</li></ul>
   <h2>How it works</h2><ol><li>Add the repository and install the add-on.</li><li>Run the check and review the preview.</li>
-  <li>Get a free score and top issues. Unlock the full report with fixes.</li></ol><!--pricing-->`);
+  <li>Get a free score and top issues. Unlock the full report with fixes.</li></ol>
+  <h2>Run Immich, Jellyfin or the *arr apps in Docker?</h2>
+  <p><b>Stack Check</b> does the same for your Docker host: crash-looping and unhealthy containers, failed Immich jobs and
+  missing database backups, broken Jellyfin plugins, stuck downloads, open database ports, and <b>Stack Radar</b>, which tells you
+  whether the next image update has breaking changes. API keys stay in your <code>.env</code>; Docker access goes through a
+  read-only allowlist proxy. <a href="https://github.com/dmzickus/ha-healthcheck/tree/main/stack_check">Set it up →</a></p><!--pricing-->`);
 }
 
 function page(title, body, refresh = false) {

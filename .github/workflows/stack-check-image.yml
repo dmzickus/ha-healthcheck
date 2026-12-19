@@ -1,0 +1,33 @@
+name: Stack Check image
+on:
+  push:
+    branches: [main]
+    paths: [stack_check/**, ha_healthcheck/healthcheck/redact.py, .github/workflows/stack-check-image.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  test-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pytest && python -m pytest -q stack_check/tests
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: node --test worker/test/*.test.mjs
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: stack_check/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/dmzickus/stack-check:latest
+            ghcr.io/dmzickus/stack-check:0.1

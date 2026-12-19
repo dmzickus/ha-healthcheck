@@ -16,7 +16,13 @@ import { validate, esc } from "./index.js";
 import { getPolicy, setPolicy, versionTooOld, event, digest, subCounts, termsPage, privacyPage, keyPage } from "./ops.js";
 
 const CHECK_TTL = 60 * 60 * 24 * 60;
-const TYPES = new Set(["create_backup", "reload_integration", "remove_orphans", "disable_dead_entities"]);
+const TYPES = new Set(["create_backup", "reload_integration", "remove_orphans", "disable_dead_entities",
+  "restart_container", "retry_immich_jobs", "run_jellyfin_task", "arr_backup", "prune_images"]);
+const where = (chk) => (chk?.analysis?.kind === "stack" ? { thing: "stack", app: "Stack Check" } : { thing: "Home Assistant", app: "add-on" });
+// Stack Check sends X-Stack-Version and has its own (optional) minimum, so the add-on's gate doesn't lock it out.
+const tooOld = (policy, req) => req.headers.get("X-Stack-Version")
+  ? versionTooOld({ min_version: policy.min_stack_version }, req.headers.get("X-Stack-Version"))
+  : versionTooOld(policy, req.headers.get("X-Addon-Version"));
 export const PLANS = {
   care: { name: "Caretaker", price: 12 },
   care_plus: { name: "Caretaker+", price: 29 },
@@ -126,11 +132,11 @@ async function checkin(req, env, ctx, url) {
   const check_id = rand(16);
   const prev = sub.last_score;
   const policy = await getPolicy(env);
-  const old = versionTooOld(policy, req.headers.get("X-Addon-Version"));
+  const old = tooOld(policy, req);
   // Only fixes the policy allows get approve links; the rest are stored but not offered.
   const offer = policy.paused || old ? [] : actions.filter((a) => !policy.disabled_types.includes(a.type));
   const notice = policy.paused ? (policy.reason || "Fixes are paused for maintenance this week.")
-    : old ? `Update the HA Health Check add-on to ${policy.min_version} or newer to get fixes.`
+    : old ? (analysis.kind === "stack" ? `Update Stack Check to ${policy.min_stack_version} or newer to get fixes.` : `Update the HA Health Check add-on to ${policy.min_version} or newer to get fixes.`)
     : offer.length < actions.length ? "Some kinds of fixes are temporarily turned off." : null;
   const tokens = {};
   for (const a of offer) tokens[a.id] = rand(16);
@@ -154,7 +160,7 @@ async function approved(req, env, url) {
   if (!sub) return json({ error: "Unknown Caretaker key" }, 401);
   const policy = await getPolicy(env);
   if (sub.status !== "active") return json({ approved: [], policy: { ...policy, paused: true, reason: "Your Caretaker subscription isn't active" } });
-  if (policy.paused || versionTooOld(policy, req.headers.get("X-Addon-Version"))) return json({ approved: [], policy });
+  if (policy.paused || tooOld(policy, req)) return json({ approved: [], policy });
   const check = url.searchParams.get("check") || "";
   const chk = /^[0-9a-f]{32}$/.test(check) && (await get(env, `chk:${check}`));
   if (!chk || chk.sub !== h) return json({ approved: [], policy });
@@ -198,11 +204,12 @@ async function confirmPage(token, env) {
   const acts = chk.actions.filter((a) => ap.ids.includes(a.id));
   let already = true;
   for (const a of acts) already = already && (await isApproved(env, ap.check, a.id));
-  const list = acts.map((a) => `<li><b>${esc(a.title)}</b><br>${esc(a.why)}<br><small>${a.reversible ? "Can be undone from the add-on" : "Permanent"}</small></li>`).join("");
-  const btn = already ? "<p><b>Already approved.</b> Your Home Assistant applies approved fixes within 15 minutes.</p>"
+  const w = where(chk);
+  const list = acts.map((a) => `<li><b>${esc(a.title)}</b><br>${esc(a.why)}<br><small>${a.reversible ? `Can be undone from the ${w.app}` : "Permanent"}</small></li>`).join("");
+  const btn = already ? `<p><b>Already approved.</b> Your ${w.thing} applies approved fixes within 15 minutes.</p>`
     : `<form method="post"><button>Approve ${acts.length > 1 ? `all ${acts.length} fixes` : "this fix"}</button></form>`;
   return html(page("Approve fix", `<h1>Approve ${acts.length > 1 ? "these fixes" : "this fix"}?</h1><ul>${list}</ul>${btn}
-    <p><small>Your add-on re-checks each fix right before applying it and skips anything that's no longer needed.</small></p>`));
+    <p><small>${w.app === "add-on" ? "Your add-on" : "Stack Check"} re-checks each fix right before applying it and skips anything that's no longer needed.</small></p>`));
 }
 
 async function approve(token, env) {
@@ -210,7 +217,9 @@ async function approve(token, env) {
   const chk = ap && (await get(env, `chk:${ap.check}`));
   if (!chk) return html(page("Link expired", "<p>This approval link has expired.</p>"), 404);
   for (const id of ap.ids) await env.REPORTS.put(`apd:${ap.check}:${id}`, "1", { expirationTtl: CHECK_TTL });
-  return html(page("Approved", "<h1>Approved ✓</h1><p>Your Home Assistant will apply it within 15 minutes. You'll see it under <b>Recent changes</b> in the Health Check sidebar.</p>"));
+  return html(page("Approved", where(chk).thing === "stack"
+    ? "<h1>Approved ✓</h1><p>Stack Check will apply it within 15 minutes. You'll see it under <b>Recent changes</b> in its web page.</p>"
+    : "<h1>Approved ✓</h1><p>Your Home Assistant will apply it within 15 minutes. You'll see it under <b>Recent changes</b> in the Health Check sidebar.</p>"));
 }
 
 // ---------- email ----------
@@ -223,7 +232,8 @@ export function weeklyEmail(env, origin, sub, a, prev, actions, tokens, all, not
   const trend = prev == null ? "" : a.score > prev ? ` (up from ${prev})` : a.score < prev ? ` (down from ${prev})` : " (no change)";
   const builds = env.BUILDS_EMAIL || "builds@spotty-connection.fun";
   const btn = (href, label) => `<a href="${href}" style="display:inline-block;background:#0b6bcb;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none">${label}</a>`;
-  let body = `<h2 style="margin:0">Your Home Assistant: ${a.score}/100${esc(trend)}</h2>`;
+  const stack = a.kind === "stack";
+  let body = `<h2 style="margin:0">Your ${stack ? "stack" : "Home Assistant"}: ${a.score}/100${esc(trend)}</h2>`;
   const top = a.findings.filter((f) => f.severity === "critical" || f.severity === "high").slice(0, 5);
   if (top.length) body += `<p><b>Needs attention</b></p><ul>${top.map((f) => `<li>${esc(f.title)}</li>`).join("")}</ul>`;
   if (notice) body += `<p style="background:#fff4e5;padding:8px;border-radius:6px">${esc(notice)}</p>`;
@@ -240,7 +250,8 @@ export function weeklyEmail(env, origin, sub, a, prev, actions, tokens, all, not
   body += sub.plan === "care_plus"
     ? `<p>Something the buttons can't fix? Your plan includes one human fix a month: reply to <a href="mailto:${builds}?subject=Caretaker%2B%20fix">${builds}</a>.</p>`
     : `<p>Want a person to fix the rest? Caretaker+ adds one human fix a month. Custom builds: <a href="mailto:${builds}">${builds}</a>.</p>`;
-  const subject = actions.length ? `${actions.length} fix${actions.length > 1 ? "es" : ""} ready · HA score ${a.score}` : `Weekly HA check · score ${a.score}`;
+  const tag = stack ? "Stack" : "HA";
+  const subject = actions.length ? `${actions.length} fix${actions.length > 1 ? "es" : ""} ready · ${tag} score ${a.score}` : `Weekly ${tag} check · score ${a.score}`;
   return { subject, html: `<div style="font-family:system-ui,sans-serif;max-width:600px;line-height:1.5">${body}${footer(env, origin)}</div>` };
 }
 
@@ -252,6 +263,8 @@ export function welcomeEmail(env, origin, plan, key) {
 <li>In Home Assistant: Settings &gt; Apps &gt; App store &gt; ⋮ &gt; Repositories, add <code>https://github.com/dmzickus/ha-healthcheck</code></li>
 <li>Install <b>HA Health Check</b>, paste the key into its Configuration tab, and start it.</li>
 <li>Your first check runs right away. After that it runs weekly and emails you here.</li></ol>
+<p>Running Immich, Jellyfin or the *arr apps in Docker? The same key works in <b>Stack Check</b>: set <code>CARETAKER_KEY</code> in its <code>.env</code>
+(<a href="https://github.com/dmzickus/ha-healthcheck/tree/main/stack_check">setup</a>).</p>
 <p>Nothing changes in your home unless you press Approve.</p>${footer(env, origin)}</div>`,
   };
 }

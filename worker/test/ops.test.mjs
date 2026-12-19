@@ -51,7 +51,7 @@ const linkTokens = (html) => [...html.matchAll(/\/a\/([0-9a-f]{32})/g)].map((m) 
 // ---------- policy ----------
 test("policy: defaults open, admin-only, sanitized, fails closed on corrupt config", async () => {
   const e = env(), c = ctx();
-  assert.deepEqual(await getPolicy(e), { paused: false, reason: null, disabled_types: [], min_version: null });
+  assert.deepEqual(await getPolicy(e), { paused: false, reason: null, disabled_types: [], min_version: null, min_stack_version: null });
   assert.equal((await call(e, c, "/api/admin/policy", { method: "POST", body: { paused: true } })).status, 401);
   const r = await (await call(e, c, "/api/admin/policy", { method: "POST", body: { paused: 1, reason: "x".repeat(500), disabled_types: ["remove_orphans", "rm -rf", "remove_orphans"], min_version: "1.0" }, headers: admin })).json();
   assert.equal(r.paused, true);

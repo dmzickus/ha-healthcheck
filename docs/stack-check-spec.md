@@ -4,7 +4,7 @@
 explained report for a Docker host running Immich, Jellyfin and the arr apps. It uses the same privacy
 promise (keys stay in your house, you preview what's sent) and the same backend, and it plugs into Caretaker.
 
-Status: scoped 2026-12-18, nothing built yet.
+Status: v0.1 built 2026-12-18 (all four phases in code; see [stack_check/README.md](../stack_check/README.md)). Changes from this spec: the proxy is wollomatic/socket-proxy, not tecnativa (tecnativa's restart permission needs POST=1).
 
 ## What it's for
 Uptime monitors answer "is it up?". Stack Check answers "what's quietly broken, what's about to bite me,

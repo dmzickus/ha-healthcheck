@@ -1,0 +1,46 @@
+# Stack Check: read-only health check for your Docker stack.
+#   cp .env.example .env   # fill in the apps you run; leave the rest blank
+#   docker compose up -d   # UI on http://<host>:8099
+# One-shot instead of the UI:  docker compose run --rm stack-check python3 -m stackcheck.main
+# With Caretaker fixes:        docker compose -f docker-compose.yml -f docker-compose.caretaker.yml up -d
+services:
+  socket-proxy:
+    # Allowlist proxy: only these read-only Docker API calls get through. A ':ro' mount on
+    # docker.sock alone does NOT limit what can be done through the API.
+    image: wollomatic/socket-proxy:1
+    restart: unless-stopped
+    user: "65534:${DOCKER_GID:-999}"   # DOCKER_GID = stat -c %g /var/run/docker.sock
+    read_only: true
+    mem_limit: 64m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    command:
+      - -loglevel=warn
+      - -listenip=0.0.0.0
+      - -allowfrom=stack-check
+      - -allowGET=/(v[0-9.]+/)?(_ping|version|info|images/json|system/df|containers/json|containers/[a-zA-Z0-9_.-]+/json)
+      # Caretaker restarts/pruning: use docker-compose.caretaker.yml, which adds -allowPOST lines.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [stackcheck]
+
+  stack-check:
+    image: ghcr.io/dmzickus/stack-check:latest
+    restart: unless-stopped
+    depends_on: [socket-proxy]
+    env_file: .env
+    environment:
+      DOCKER_HOST: tcp://socket-proxy:2375
+    ports:
+      - "8099:8099"
+    volumes:
+      - ./out:/out
+      # Optional: Immich's DB dump folder, read-only, to confirm dumps are landing.
+      # - /path/to/immich/library/backups:/immich-backups:ro
+    networks: [stackcheck, apps]
+
+networks:
+  stackcheck: {}
+  apps:                   # the network your apps are on, so http://immich_server:2283 etc. resolve
+    external: true
+    name: ${APPS_NETWORK:-media_default}
