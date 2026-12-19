@@ -10,7 +10,7 @@ id = "d12d3f96d8424c3fb1e35f29448b5141"
 
 [vars]
 MODEL = "claude-sonnet-5-5"
-FREE_MODE = "1"                 # beta: full reports free; set "0" once Stripe is live
+FREE_MODE = "0"                 # "1" = full AI reports free (needs ANTHROPIC_API_KEY secret first)
 STRIPE_PAYMENT_LINK = ""        # e.g. https://buy.stripe.com/xxxx
 STRIPE_LINK_CARE = ""           # $12/mo subscription Payment Link (metadata plan=care)
 STRIPE_LINK_CARE_PLUS = ""      # $29/mo subscription Payment Link (metadata plan=care_plus)
