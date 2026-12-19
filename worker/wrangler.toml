@@ -2,10 +2,10 @@ name = "ha-healthcheck"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 
-# Replace with the id from: npx wrangler kv namespace create REPORTS
+# KV namespace ha-healthcheck-REPORTS
 [[kv_namespaces]]
 binding = "REPORTS"
-id = "REPLACE_WITH_KV_ID"
+id = "d12d3f96d8424c3fb1e35f29448b5141"
 
 [vars]
 MODEL = "claude-sonnet-5-5"
