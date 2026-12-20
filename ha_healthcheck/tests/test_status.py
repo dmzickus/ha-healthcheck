@@ -25,3 +25,18 @@ class StatusTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeeklyTest(unittest.TestCase):
+    def test_weekly_plan_notifies_and_busy_is_quiet(self):
+        from unittest import mock
+        from healthcheck import agent, caretaker, collect
+        sent = []
+        with mock.patch.object(agent, "investigate", return_value={"plan": {"summary": "Two dead sensors.", "steps": [{"status": "pending"}]}}), \
+             mock.patch.object(collect, "rest_post", side_effect=lambda p, b: sent.append(b)):
+            caretaker._weekly_agent("ct_x")
+        self.assertIn("1 step ready", sent[0]["message"])
+        with mock.patch.object(agent, "investigate", side_effect=RuntimeError("a plan is waiting for the owner")), \
+             mock.patch.object(collect, "rest_post", side_effect=lambda p, b: sent.append(b)):
+            caretaker._weekly_agent("ct_x")
+        self.assertEqual(len(sent), 1)

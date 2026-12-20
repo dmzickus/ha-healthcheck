@@ -25,7 +25,7 @@ from pathlib import Path
 from .payload import build
 from .redact import scrub
 
-VERSION = "0.9.1"       # keep in sync with config.yaml (tested)
+VERSION = "0.9.2"       # keep in sync with config.yaml (tested)
 DEAD_DAYS = 14          # unavailable this long before we offer to disable
 MAX_PER_ACTION = 25     # blast radius per fix
 MAX_REMOTE_PER_DAY = 5  # fixes applied from email approvals per 24h
@@ -421,6 +421,25 @@ def apply(ids: list[str], key: str | None, source: str, raw: dict | None = None)
     return results
 
 
+def _weekly_agent(key: str):
+    """The weekly look-over: the agent prepares a plan (never runs it) and the owner gets a short note."""
+    try:
+        from . import agent
+        s = agent.investigate(key, "weekly", "Weekly look-over: anything that should be fixed or cleaned up?")
+        plan = (s or {}).get("plan") or {}
+        steps = sum(1 for x in plan.get("steps", []) if x.get("status") == "pending")
+        if steps:
+            from .collect import rest_post
+            rest_post("/api/services/persistent_notification/create", {
+                "notification_id": "ha_healthcheck_weekly", "title": "Caretaker's weekly look-over",
+                "message": f"{plan.get('summary') or ''}\n\n{steps} step{'s' if steps != 1 else ''} ready for you to approve. "
+                           "Open **Health Check** in the sidebar. Nothing changes until you approve it."})
+    except RuntimeError:
+        pass   # busy, or a plan is already waiting for the owner
+    except Exception:
+        traceback.print_exc()
+
+
 def loop(key: str):
     """Background thread: weekly check, poll approvals every 15 minutes."""
     while True:
@@ -428,7 +447,10 @@ def loop(key: str):
             st = load()
             last = _parse(st.get("last_check") or "")
             if not last or _now() - last >= CHECK_EVERY or not st.get("synced", True):
+                weekly = not last or _now() - last >= CHECK_EVERY
                 st = run_check(key)
+                if weekly and last:   # not on the very first start: the owner hasn't seen the app yet
+                    _weekly_agent(key)
             if st.get("check_id") and st.get("actions"):
                 got = api(f"/api/caretaker/approved?check={st['check_id']}", key) or {}
                 got = got if isinstance(got, dict) else {}
