@@ -246,6 +246,33 @@ class AgentTest(unittest.TestCase):
         self.assertIn("stopped loading", st["result"])
         self.assertIn("restore the backup", st["result"])
 
+    def test_dashboard_view_build_and_undo(self):
+        self.ha.s["lovelace"][None] = {"views": [{"path": "home", "cards": []}]}
+        view = {"path": "bedtime", "title": "Bedtime", "cards": [{"type": "button", "entity": "script.lights_out"}]}
+        model = Model(self.plan_flow([{"tool": "upsert_dashboard_view", "args": {"view": view}}]))
+        s = agent.investigate("ct_x", ha=self.client, step=model)
+        self.assertIn("Add view 'bedtime' on the default dashboard", s["plan"]["steps"][0]["preview"])
+        agent.approve("plan", ha=self.client, wait=True)
+        self.assertEqual(agent.current()["plan"]["steps"][0]["status"], "done")
+        self.assertEqual([v["path"] for v in self.ha.s["lovelace"][None]["views"]], ["home", "bedtime"])
+        agent.undo_step(1, ha=self.client)
+        self.assertEqual([v["path"] for v in self.ha.s["lovelace"][None]["views"]], ["home"])
+
+    def test_chat_reply_followup_and_plan(self):
+        model = Model({"type": "reply", "message": "Your lamp light.dylan_s_lamp has been offline 20 days."},
+                      lambda body: {"type": "plan", "summary": "Disable it", "steps": [
+                          {"tool": "set_entity", "args": {"entity_ids": [re.search(r"light\.<person\d+>_s_lamp", json.dumps(body)).group(0)], "disabled": True}}]})
+        s = agent.investigate("ct_x", trigger="chat", request="why is Dylan's lamp dead?", ha=self.client, step=model)
+        self.assertEqual(s["status"], "chatting")
+        self.assertEqual([m["role"] for m in s["chat"]], ["you", "caretaker"])
+        self.assertIn("Dylan's lamp", s["chat"][0]["text"])          # owner sees real names locally
+        self.assertNotIn("Dylan", json.dumps(model.bodies))            # the server never does
+        s = agent.investigate("ct_x", trigger="chat", request="ok disable it", ha=self.client, step=model)
+        self.assertEqual(s["status"], "awaiting_approval")
+        self.assertEqual(len(s["chat"]), 4)
+        self.assertEqual(len(model.bodies[1]["messages"]), 3)          # intro, its reply, the follow-up
+        self.assertIn("owner_says", model.bodies[1]["messages"][-1]["content"])
+
     def test_one_session_at_a_time(self):
         model = Model(self.plan_flow([{"tool": "create_backup", "args": {}}]))
         agent.investigate("ct_x", ha=self.client, step=model)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+- **Chat (Caretaker+).** Ask Caretaker anything about your setup ("why do my lights turn on at 3am?") or
+  ask it to build something ("make a bedtime automation", "add a dashboard view for the kitchen"). It reads
+  what it needs and answers, or proposes a plan you approve like any other. Follow-ups keep the conversation.
+- **Custom builds:** new `upsert_dashboard_view` step for UI-managed dashboards (diff preview, undo restores
+  the dashboard), alongside automations and scripts.
+- Quick buttons: "Look over my setup" and "Is it safe to update?".
+
 ## 0.8.0
 
 - **Problem alerts (Caretaker).** Every hour the add-on compares your setup with the last check. When

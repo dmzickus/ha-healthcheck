@@ -109,6 +109,10 @@ class FakeHA:
                 cfg = s["lovelace"].get(msg.get("url_path"))
                 return (True, copy.deepcopy(cfg)) if cfg else (False, {"code": "config_not_found", "message": "no config"})
             # writes
+            if t == "lovelace/config/save":
+                s["lovelace"][msg.get("url_path")] = copy.deepcopy(msg["config"])
+                s["log"].append(("save_dashboard", msg.get("url_path") or "default"))
+                return True, None
             if t == "config/entity_registry/remove":
                 e = msg.get("entity_id")
                 if not any(r["entity_id"] == e for r in s["registry"]):

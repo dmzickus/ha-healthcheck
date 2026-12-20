@@ -179,35 +179,52 @@ def _intro(trigger: str, request: str | None, overview: str) -> str:
 
 
 def investigate(key: str, trigger: str = "manual", request: str | None = None, ha=None, step=None, baseline=None) -> dict:
-    """Run the read-only investigation until the model returns a plan (or nothing to do)."""
+    """Run the read-only investigation until the model returns a plan, a reply (chat), or nothing to do.
+
+    trigger "chat" (Caretaker+) continues the current chat session if there is one, so the owner can ask
+    follow-ups; plans proposed in chat are approved the same way as any other plan."""
     ha = ha or T.HA()
     step = step or _server_step
-    states = ha.get("/api/states") or []
-    tok = Tokenizer(household_names(states))
-    sid = uuid.uuid4().hex[:12]
-    sess = {"id": sid, "trigger": trigger, "request": request, "started": _now(), "status": "investigating",
-            "mode": mode(), "reads": [], "plan": None, "message": None, "error": None, "tokens": {}}
     with LOCK:
         st = load()
-        cur = (st.get("session") or {}).get("status")
+        prev = st.get("session") or {}
+        cur = prev.get("status")
         if cur in ("investigating", "running"):
             raise RuntimeError("Caretaker is already working on something")
-        if cur == "awaiting_approval" and trigger != "manual":
+        if cur == "awaiting_approval" and trigger not in ("manual", "chat"):
             # Never replace a plan the owner hasn't answered with an automatic one.
             raise RuntimeError("a plan is waiting for the owner")
+        cont = trigger == "chat" and prev.get("trigger") == "chat" and prev.get("msgs") and cur != "awaiting_approval"
+        if cont:
+            sess = prev
+            tok = Tokenizer(household_names(ha.get("/api/states") or []), mapping=sess.get("tokens") or {})
+            sess.update(status="investigating", plan=None, message=None, error=None, request=request)
+        else:
+            tok = Tokenizer(household_names(ha.get("/api/states") or []))
+            sess = {"id": uuid.uuid4().hex[:12], "trigger": trigger, "request": request, "started": _now(),
+                    "status": "investigating", "mode": mode(), "reads": [], "plan": None, "message": None,
+                    "error": None, "tokens": {}, "chat": [], "msgs": []}
+        if trigger == "chat" and request:
+            sess.setdefault("chat", []).append({"role": "you", "text": tok.text(request), "at": _now()})
         st["session"] = sess
         save(st)
+    sid = sess["id"]
 
     def persist():
         sess["tokens"] = tok.mapping()
+        sess["msgs"] = msgs[:1] + msgs[1:][-30:] if len(msgs) > 31 else msgs
         with LOCK:
             st = load()
             st["session"] = sess
             save(st)
 
+    msgs = list(sess.get("msgs") or [])
     try:
-        overview = T.run_read(ha, "get_overview", {}) + "\nUnavailable entities by integration:\n" + T.run_read(ha, "list_unavailable", {})
-        msgs = [{"role": "user", "content": tok.text(_intro(trigger, request and tok.text(request), overview))}]
+        if msgs:
+            msgs.append({"role": "user", "content": json.dumps({"owner_says": tok.text(request or "")})})
+        else:
+            overview = T.run_read(ha, "get_overview", {}) + "\nUnavailable entities by integration:\n" + T.run_read(ha, "list_unavailable", {})
+            msgs.append({"role": "user", "content": tok.text(_intro(trigger, request and tok.text(request), overview))})
         reads = 0
         for _ in range(MAX_ROUNDS):
             resp = step(key, {"session": sid, "trigger": trigger, "messages": msgs, "tools": T.catalogue(),
@@ -232,6 +249,13 @@ def investigate(key: str, trigger: str = "manual", request: str | None = None, h
                 msgs.append({"role": "user", "content": json.dumps({"results": results})})
                 persist()
                 continue
+            if kind == "reply" and trigger == "chat":
+                text = str(resp.get("message") or "")[:4000]
+                msgs.append({"role": "model", "content": json.dumps({"type": "reply", "message": text})})
+                sess["chat"].append({"role": "caretaker", "text": text, "at": _now()})
+                sess["status"], sess["message"] = "chatting", None
+                persist()
+                return _public(sess, tok)
             if kind in ("plan", "done"):
                 if kind == "done":
                     resp = {"summary": resp.get("message"), "steps": [], "needs_human": []}
@@ -240,10 +264,15 @@ def investigate(key: str, trigger: str = "manual", request: str | None = None, h
                     msgs.append({"role": "model", "content": json.dumps(resp)})
                     msgs.append({"role": "user", "content": json.dumps({"plan_rejected": problems})})
                     continue
-                try:
-                    _merge_baseline(plan, (baseline or baseline_steps)(), tok)
-                except Exception:
-                    traceback.print_exc()
+                msgs.append({"role": "model", "content": json.dumps({"type": kind, "summary": plan["summary"],
+                                                                     "steps": [s["tool"] for s in plan["steps"]]})})
+                if trigger != "chat":   # chat plans are what the owner asked for, nothing more
+                    try:
+                        _merge_baseline(plan, (baseline or baseline_steps)(), tok)
+                    except Exception:
+                        traceback.print_exc()
+                elif plan["summary"]:
+                    sess["chat"].append({"role": "caretaker", "text": plan["summary"], "at": _now()})
                 plan["problems"] = problems
                 _prepare(ha, plan, tok)
                 sess["plan"] = plan
@@ -266,7 +295,7 @@ def _public(sess: dict | None, tok: Tokenizer | None = None) -> dict | None:
     if not sess:
         return None
     tok = tok or Tokenizer(mapping=sess.get("tokens") or {})
-    out = {k: v for k, v in sess.items() if k != "tokens"}
+    out = {k: v for k, v in sess.items() if k not in ("tokens", "msgs")}
     return tok.back(out)
 
 

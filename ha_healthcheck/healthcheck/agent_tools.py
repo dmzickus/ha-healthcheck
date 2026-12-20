@@ -595,12 +595,59 @@ def _w_install_update():
     return check, preview, run, verify
 
 
+def _w_dashboard_view():
+    """Add or replace one view of a UI-managed (storage) dashboard. Owner sees a diff; undo restores it."""
+    def _cfg(ha, url):
+        return ha.ws({"type": "lovelace/config", **({"url_path": url} if url else {})})
+
+    def check(ha, a):
+        url = a.get("dashboard") or None
+        view = a.get("view")
+        if url is not None and not re.fullmatch(r"[a-z0-9_-]{1,64}", str(url)):
+            return False, "dashboard must be a dashboard url_path (or empty for the default)", None
+        if not isinstance(view, dict) or not re.fullmatch(r"[a-z0-9_-]{1,64}", str(view.get("path") or "")):
+            return False, "view needs a path (lowercase letters, digits, - or _)", None
+        if not isinstance(view.get("cards") or view.get("sections") or [], list):
+            return False, "view cards/sections must be a list", None
+        try:
+            cfg = _cfg(ha, url)
+        except Exception as e:
+            return False, f"can't read that dashboard ({str(e)[:80]}); it may be YAML-managed", None
+        if not isinstance(cfg, dict) or "views" not in cfg:
+            return False, "that dashboard isn't UI-managed", None
+        old = next((v for v in cfg["views"] if v.get("path") == view["path"]), None)
+        return True, "", {"url": url, "config": cfg, "old": old}
+
+    def preview(a, s):
+        where = f"dashboard '{s['url']}'" if s["url"] else "the default dashboard"
+        verb = "Replace" if s["old"] else "Add"
+        return f"{verb} view '{a['view']['path']}' on {where}:\n" + _diff(s["old"], a["view"], f"view/{a['view']['path']}")
+
+    def run(ha, a, s):
+        import copy
+        new = copy.deepcopy(s["config"])
+        views = [v for v in new["views"] if v.get("path") != a["view"]["path"]]
+        idx = next((i for i, v in enumerate(new["views"]) if v.get("path") == a["view"]["path"]), len(views))
+        views.insert(idx, a["view"])
+        new["views"] = views
+        ha.ws({"type": "lovelace/config/save", "config": new, **({"url_path": s["url"]} if s["url"] else {})})
+        return {"tool": "upsert_dashboard_view", "url": s["url"], "config": s["config"]}
+
+    def verify(ha, a, s):
+        cfg = _cfg(ha, s["url"]) or {}
+        ok = any(v == a["view"] for v in cfg.get("views", []))
+        return ok, "view saved" if ok else "the dashboard didn't keep the view"
+    return check, preview, run, verify
+
+
 def undo(ha, rec):
     """Put back what a step changed. Raises if it can't."""
     t = rec.get("tool")
     if t == "set_entity":
         for e, before in rec["before"].items():
             ha.ws({"type": "config/entity_registry/update", "entity_id": e, **before})
+    elif t == "upsert_dashboard_view":
+        ha.ws({"type": "lovelace/config/save", "config": rec["config"], **({"url_path": rec["url"]} if rec["url"] else {})})
     elif t in ("upsert_automation", "upsert_script"):
         kind = t.split("_", 1)[1]
         if rec.get("old"):
@@ -641,12 +688,15 @@ WRITE = {
                           {"id": "str", "config": "dict"}),
     "upsert_script": (_w_upsert("script"), "medium", "Create or replace a script (by object_id). Owner sees a diff.",
                       {"object_id": "str", "config": "dict"}),
+    "upsert_dashboard_view": (_w_dashboard_view(), "medium", "Add or replace one view (by path) of a UI-managed dashboard "
+                              "(dashboard = url_path, empty for the default). Owner sees a diff; undo restores the dashboard.",
+                              {"dashboard": "str?", "view": "dict"}),
     "install_update": (_w_install_update(), "high", "Install one pending update (update.* entity) with a backup first, then compare health. "
                        "Core updates are refused while Update Radar has fix-first items unless accept_flagged is true.",
                        {"entity_id": "str", "accept_flagged": "bool?"}),
 }
 
-UNDOABLE = {"set_entity", "upsert_automation", "upsert_script"}
+UNDOABLE = {"set_entity", "upsert_automation", "upsert_script", "upsert_dashboard_view"}
 RISK_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
 
 

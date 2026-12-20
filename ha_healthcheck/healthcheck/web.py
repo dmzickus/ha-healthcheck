@@ -65,11 +65,16 @@ let agentTimer=null;
 async function agentView(){ const j=await (await fetch("agent")).json(); const c=$("agent"); clearTimeout(agentTimer);
   if(!j.enabled){c.innerHTML="<p class='note'>The agent looks over your whole setup, works out what is wrong, and proposes a plan you approve before anything changes. It comes with Caretaker.</p>";return;}
   const s=j.session; let h="";
-  const idle=!s||["done","failed","stopped"].includes(s.status);
-  if(idle){ h+="<p><input id='areq' placeholder='What should it look at? (optional, e.g. my Roomba is offline)' style='width:100%;padding:.5rem;border-radius:8px;border:1px solid #ccc'></p><button id='astart'>Look over my setup</button> <small>Mode: "+esc(j.mode)+"</small>"; }
+  const idle=!s||["done","failed","stopped","chatting"].includes(s.status);
+  if(s&&s.trigger==="chat"&&(s.chat||[]).length){
+    h+="<div style='max-height:360px;overflow:auto;margin:.5rem 0'>";
+    s.chat.forEach(m=>{const me=m.role==="you"; h+="<div style='margin:.35rem 0;text-align:"+(me?"right":"left")+"'><span style='display:inline-block;max-width:85%;padding:.5rem .8rem;border-radius:12px;white-space:pre-wrap;text-align:left;background:"+(me?"#0b6bcb;color:#fff":"#f0f0f3")+"'>"+esc(m.text)+"</span></div>";});
+    h+="</div>";}
+  if(idle){ h+="<p><input id='areq' placeholder='Ask or tell Caretaker something (e.g. my Roomba is offline, or make a bedtime automation)' style='width:100%;padding:.5rem;border-radius:8px;border:1px solid #ccc'></p>"+
+    "<button id='achat'>Send</button><button class='alt' id='astart'>Look over my setup</button><button class='alt' id='aupd'>Is it safe to update?</button> <small>Mode: "+esc(j.mode)+"</small>"; }
   if(s){
-    h+="<div class='note' style='margin-top:1rem'><b>"+esc({investigating:"Investigating…",awaiting_approval:"Waiting for your approval",running:"Working…",done:"Finished",failed:"Stopped: something went wrong",stopped:"Stopped"}[s.status]||s.status)+"</b>";
-    if(s.request) h+="<br><small>You asked: "+esc(s.request)+"</small>";
+    h+="<div class='note' style='margin-top:1rem'><b>"+esc({investigating:"Looking into it…",chatting:"Caretaker answered",awaiting_approval:"Waiting for your approval",running:"Working…",done:"Finished",failed:"Stopped: something went wrong",stopped:"Stopped"}[s.status]||s.status)+"</b>";
+    if(s.request&&s.trigger!=="chat") h+="<br><small>You asked: "+esc(s.request)+"</small>";
     if(s.status==="investigating") h+="<br><small>"+(s.reads||[]).length+" things checked so far</small>";
     if(s.error) h+="<br>⚠ "+esc(s.error);
     if(s.message) h+="<p>"+esc(s.message)+"</p>";
@@ -96,6 +101,9 @@ async function agentView(){ const j=await (await fetch("agent")).json(); const c
   c.innerHTML=h;
   const on=(id,f)=>{const b=$(id); if(b) b.onclick=f;};
   on("astart",async()=>{$("astart").disabled=true; await fetch("agent-start",{method:"POST",body:JSON.stringify({request:$("areq").value})}); agentView();});
+  on("aupd",async()=>{$("aupd").disabled=true; await fetch("agent-start",{method:"POST",body:JSON.stringify({request:"Is it safe to update? Check pending updates; for Home Assistant Core use Update Radar, and plan any fixes first, then the update."})}); agentView();});
+  const send=async()=>{const v=$("areq").value.trim(); if(!v) return; $("achat").disabled=true; await fetch("agent-chat",{method:"POST",body:JSON.stringify({message:v})}); agentView();};
+  on("achat",send); const box=$("areq"); if(box) box.onkeydown=e=>{if(e.key==="Enter") send();};
   on("aplan",async()=>{$("aplan").disabled=true; await fetch("agent-approve",{method:"POST",body:JSON.stringify({which:"plan"})}); agentView();});
   on("anext",async()=>{$("anext").disabled=true; await fetch("agent-approve",{method:"POST",body:JSON.stringify({which:"next"})}); agentView();});
   on("astop",async()=>{await fetch("agent-stop",{method:"POST"}); agentView();});
@@ -106,10 +114,10 @@ agentView();
 </script></body></html>"""
 
 
-def _agent_run(key, request):
+def _agent_run(key, request, trigger="manual"):
     from . import agent
     try:
-        s = agent.investigate(key, "manual", request)
+        s = agent.investigate(key, trigger, request)
         steps = [x for x in ((s or {}).get("plan") or {}).get("steps", []) if x["status"] == "pending"]
         # auto_safe: plans made only of risk-"none" steps (backups, reloads) run without asking
         if agent.mode() == "auto_safe" and steps and all(x["risk"] == "none" for x in steps):
@@ -191,6 +199,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "Caretaker key needed"}, 403)
                 req = str(self._body().get("request") or "").strip()[:500] or None
                 threading.Thread(target=_agent_run, args=(care_key(), req), daemon=True).start()
+                self._json({"ok": True})
+            elif path == "agent-chat":
+                if not care_key():
+                    return self._json({"error": "Caretaker key needed"}, 403)
+                msg = str(self._body().get("message") or "").strip()[:2000]
+                if not msg:
+                    return self._json({"error": "empty message"}, 400)
+                threading.Thread(target=_agent_run, args=(care_key(), msg, "chat"), daemon=True).start()
                 self._json({"ok": True})
             elif path == "agent-approve":
                 from . import agent

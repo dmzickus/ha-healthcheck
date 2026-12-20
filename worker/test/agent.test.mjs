@@ -121,3 +121,14 @@ test("alert email: kinds only, limited per day", async () => {
   assert.equal(j.emailed, false);
   assert.equal(sent.length, 6);
 });
+
+test("chat: Caretaker+ only, replies allowed only in chat", async () => {
+  const chatBody = { ...BODY, trigger: "chat" };
+  assert.equal((await step(req(chatBody), await env({ plan: "care", status: "active" }), ctx(), gem('{"type":"reply","message":"hi"}'))).status, 402);
+  const seen = [];
+  const r = await step(req(chatBody), await env({ plan: "care_plus", status: "active" }), ctx(), gem('{"type":"reply","message":"hi"}', seen));
+  assert.deepEqual(await r.json(), { type: "reply", message: "hi" });
+  assert.ok(seen[0].includes("CHAT MODE"));
+  // outside chat a reply is invalid (retried, then 502)
+  assert.equal((await step(req(BODY), await env(), ctx(), gem('{"type":"reply","message":"hi"}'))).status, 502);
+});

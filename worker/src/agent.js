@@ -17,7 +17,7 @@ import { sendEmail } from "./caretaker.js";
 export const READ_TOOLS = ["get_overview", "list_unavailable", "list_integrations", "get_integration", "search_entities", "get_entity",
   "references", "get_logs", "get_history", "get_automation", "get_script", "list_repairs", "list_updates", "get_backups", "get_update_radar"];
 export const WRITE_TOOLS = ["create_backup", "reload_integration", "set_entity", "remove_orphan_entities",
-  "upsert_automation", "upsert_script", "install_update"];
+  "upsert_automation", "upsert_script", "upsert_dashboard_view", "install_update"];
 // Optional stronger model(s) for the agent (comma list in the AGENT_MODEL var), tried before the report model.
 // Off by default: on the free tier the bigger Flash models were too slow for an interactive loop (timeouts).
 export const AGENT_MODELS = "";
@@ -60,7 +60,12 @@ How to work
 Answer with exactly one JSON object and nothing else:
 {"type":"calls","calls":[{"tool":"<read tool>","args":{...}}]}             (up to 8 reads at once)
 {"type":"plan","summary":"<plain-English summary for the owner>","steps":[{"tool":"<write tool>","args":{...},"why":"<one line>","success":"<how we'll know it worked>"}],"needs_human":["<instruction>"]}
-{"type":"done","message":"<summary for the owner>"}`;
+{"type":"done","message":"<summary for the owner>"}
+
+Chat (only when the conversation says CHAT MODE): the owner is talking to you. Answer questions with
+{"type":"reply","message":"<plain answer, short, no markdown tables>"} after reading what you need. When they ask
+for a change or a build (automation, script, dashboard view), propose it as a plan; it's shown as a diff and
+they approve it. Never claim you changed something: only approved plan steps change anything.`;
 
 function toolText(tools) {
   const r = tools?.read || {}, w = tools?.write || {};
@@ -70,9 +75,10 @@ function toolText(tools) {
 }
 
 export function buildPrompt(body) {
+  const chat = body.trigger === "chat" ? "\n\nCHAT MODE: the owner is chatting with you." : "";
   const convo = (body.messages || []).slice(-40).map((m) =>
     `${m.role === "model" ? "YOU" : "HOME ASSISTANT"}:\n${String(m.content || "").slice(0, 20000)}`).join("\n\n");
-  return `${SYSTEM}\n\n${toolText(body.tools)}\n\nRead budget left: ${Math.max(0, Number(body.reads_left) || 0)}` +
+  return `${SYSTEM}${chat}\n\n${toolText(body.tools)}\n\nRead budget left: ${Math.max(0, Number(body.reads_left) || 0)}` +
     (Number(body.reads_left) <= 0 ? " (none: make your plan or say done now)" : "") + `\n\n${convo}\n\nYOU:`;
 }
 
@@ -93,8 +99,12 @@ export function parseMove(text) {
 }
 
 // Keep only well-formed moves using allowed tools.
-export function cleanMove(m) {
+export function cleanMove(m, chat = false) {
   if (!m || typeof m !== "object") throw new Error("answer is not an object");
+  if (m.type === "reply") {
+    if (!chat) throw new Error("reply is only for chat");
+    return { type: "reply", message: String(m.message || "").slice(0, 4000) };
+  }
   if (m.type === "calls") {
     const calls = (Array.isArray(m.calls) ? m.calls : []).filter((c) => c && READ_TOOLS.includes(c.tool)).slice(0, 8)
       .map((c) => ({ tool: c.tool, args: c.args && typeof c.args === "object" && !Array.isArray(c.args) ? c.args : {} }));
@@ -165,6 +175,7 @@ export async function step(req, env, ctx, fetchImpl = fetch) {
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: "bad JSON" }, 400); }
   if (!Array.isArray(body.messages) || !body.messages.length) return json({ error: "messages required" }, 400);
+  if (body.trigger === "chat" && sub.plan !== "care_plus") return json({ error: "Chat comes with Caretaker+" }, 402);
 
   // Daily budget per subscription (approximate: KV has no atomic increment, fine for a soft cap).
   const day = new Date().toISOString().slice(0, 10);
@@ -181,7 +192,7 @@ export async function step(req, env, ctx, fetchImpl = fetch) {
       // The agent gets a stronger model when one is set (AGENT_MODEL), falling back to the report model.
       const out = await writeReport(attempt ? prompt + "\n(Your last answer wasn't valid JSON of the required shape. Answer with only the JSON object.)\nYOU:" : prompt,
         { ...env, PREFER_GEMINI_MODEL: env.AGENT_MODEL || AGENT_MODELS }, fetchImpl);
-      const move = cleanMove(parseMove(out.text));
+      const move = cleanMove(parseMove(out.text), body.trigger === "chat");
       ctx?.waitUntil?.(event(env, "agent_step", { kind: move.type, by: out.by, usage: out.usage, cost_usd: out.cost_usd, plan: sub.plan, skipped: out.errors.map((e) => e.slice(0, 120)) }));
       return json(move);
     } catch (e) {
