@@ -273,7 +273,7 @@ test("pages: terms, privacy, key, landing links; emails carry manage link", asyn
     assert.equal(r.status, 200, p);
   }
   const terms = await (await call(e, c, "/terms")).text();
-  assert.ok(terms.includes("as is") && terms.includes("3 months") && terms.includes("only after you approve"));
+  assert.ok(terms.includes("as is") && terms.includes("3 months") && terms.includes("only after you approve") && terms.includes("Dylan Zickus") && terms.includes("30 minutes") && terms.includes("Massachusetts"));
   const land = await (await call(e, c, "/")).text();
   assert.ok(land.includes('href="/terms"') && land.includes("billing.stripe.com"));
   const key = await createSub(e, { plan: "care", email: "a@b.co" });
