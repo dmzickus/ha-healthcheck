@@ -86,7 +86,10 @@ class KillSwitch(Base):
         self.assertEqual(ex.call_count, len(st["actions"]) - 1)
 
     def test_min_version(self):
-        for mv, blocked in (("0.4.1", True), ("1.0", True), ("0.4.0", False), ("0.3.9", False)):
+        # Relative to the running version, so a version bump doesn't silently weaken the test.
+        a, b, c = (int(x) for x in ct.VERSION.split("."))
+        for mv, blocked in ((f"{a}.{b}.{c + 1}", True), (f"{a}.{b + 1}", True), ("9.0", True),
+                            (ct.VERSION, False), (f"{a}.{b}", False), ("0.3.9", False)):
             self.assertEqual(bool(ct.blocked({"type": "create_backup"}, {"min_version": mv})), blocked, mv)
 
     def test_policy_from_poll_is_stored_and_sanitized(self):

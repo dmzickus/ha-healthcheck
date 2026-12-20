@@ -64,7 +64,19 @@ cd worker && npm test   # unit + security
 python3 e2e/run.py            # end to end (needs npx wrangler)
 E2E_PREBUILT=1 python3 e2e/run.py --docker   # same, add-on from its image
 ```
-Needs `pip install hypothesis pytest pyyaml websockets` for the Python suites.
+Needs `pip install hypothesis pytest pyyaml websockets` for the Python suites. The e2e run also needs
+`worker/.dev.vars` (gitignored) with `ADMIN_TOKEN=devadmin-0123456789` and `DEV_EMAIL_LOG=1`.
+
+## Results (2026-12-20, v0.5.0 release alerts, auto-published release data, Gemini report writer)
+| Suite | Result |
+|---|---|
+| Python add-on, incl. release alerts (verdict parity with `radar.js` on 402 inputs, plus a one-off 9,000-input fuzz with 0 differences; one alert per release; dismiss after update; only a GET leaves; no link injection; fake-HA round trip) | 67/67 |
+| Stack Check | 13/13 |
+| Worker, incl. GitHub OIDC (forged, tampered, alg=none, wrong repo/owner/branch/aud, expired, key rotation), bundle validation, publish endpoint, SEO pages, digest alarm, Gemini/Claude report writer (order, out-of-credits and quota fallback, safety blocks, both down, digest alerts) | 75/75 |
+| OIDC check inside real workerd (`wrangler dev`): valid token accepted, wrong repo and tampered token rejected | pass |
+| New routes in `wrangler dev`: robots, sitemap, /api/radar/bundle, /updates head tags, install button, 401s, noindex | pass |
+| Publish step script vs mock server: 200 ok, 404 warns, 401/500/unreachable fail | pass |
+| E2E | 7/10 in the cloud sandbox, **identical on the untouched v0.4.0 code** there (wrangler wraps long log lines, so the email-link step can't parse; workerd restarts once). Rerun on a dev machine before trusting it. |
 
 ## Results (2026-12-18, v0.4.0 hands-off release)
 | Suite | Result |

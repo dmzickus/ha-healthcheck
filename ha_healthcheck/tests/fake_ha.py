@@ -91,7 +91,7 @@ class FakeHA:
             if t == "repairs/list_issues":
                 return True, {"issues": []}
             if t == "persistent_notification/get":
-                return True, []
+                return True, [{"notification_id": k, **v} for k, v in s.get("notifications", {}).items()]
             if t == "system_log/list":
                 return True, copy.deepcopy(s["system_log"])
             if t == "backup/info":
@@ -183,8 +183,18 @@ class FakeHA:
                 if not self._auth():
                     return
                 n = int(self.headers.get("Content-Length") or 0)
-                self.rfile.read(n)
+                raw = self.rfile.read(n)
                 p = self.path
+                if p in ("/api/services/persistent_notification/create", "/api/services/persistent_notification/dismiss"):
+                    body = json.loads(raw or b"{}")
+                    with ha.lock:
+                        notes = ha.s.setdefault("notifications", {})
+                        if p.endswith("/create"):
+                            notes[body["notification_id"]] = {"title": body.get("title"), "message": body["message"]}
+                        else:
+                            notes.pop(body["notification_id"], None)
+                        ha.s["log"].append((p.rsplit("/", 1)[1] + "_notification", body["notification_id"]))
+                    return self._json([])
                 if p.startswith("/api/config/config_entries/entry/") and p.endswith("/reload"):
                     eid = p.split("/")[-2]
                     with ha.lock:

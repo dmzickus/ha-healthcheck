@@ -1,15 +1,19 @@
 // HA Health Check backend (Cloudflare Worker).
 // Receives findings only (never tokens or raw state), shows a free summary,
-// and writes the full report with Claude once paid (or in FREE_MODE).
+// and writes the full report with Gemini or Claude (writer.js) once paid (or in FREE_MODE).
 //
 // Bindings: KV namespace REPORTS
-// Secrets:  ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
-// Vars:     STRIPE_PAYMENT_LINK, MODEL, FREE_MODE ("1" = skip payment, for beta),
-//           STRIPE_LINK_CARE, STRIPE_LINK_CARE_PLUS, EMAIL_FROM, BUILDS_EMAIL
+// Secrets:  GEMINI_API_KEY and/or ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
+// Vars:     STRIPE_PAYMENT_LINK, REPORT_MODEL ("gemini" = Gemini first), GEMINI_MODEL, MODEL (Claude),
+//           FREE_MODE ("1" = skip payment, for beta),
+//           STRIPE_LINK_CARE, STRIPE_LINK_CARE_PLUS, EMAIL_FROM, BUILDS_EMAIL,
+//           RADAR_REPO_ID, RADAR_OWNER_ID, RADAR_OIDC_AUD (update-radar publishes release data, see publish.js)
 // Caretaker (subscriptions + approvals) lives in caretaker.js.
 
 import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
-import { scheduled as opsScheduled } from "./ops.js";
+import { scheduled as opsScheduled, event } from "./ops.js";
+import { publishBundle, validateBundle, vcmp } from "./publish.js";
+import { writeReport } from "./writer.js";
 
 import { verdicts, renderRadar, updatesPage } from "./radar.js";
 // Built-in copy of update-radar's site/radar-bundle.json (release-note data only); KV or URL copies win.
@@ -31,13 +35,25 @@ export default {
       if (care) return care;
       if (req.method === "POST" && url.pathname === "/api/submit") return await submit(req, env, ctx, url);
       if (req.method === "POST" && url.pathname === "/api/stripe-webhook") return await webhook(req, env, ctx, url);
+      if (url.pathname === "/api/radar/bundle") {
+        if (req.method === "POST") return await publishBundle(req, env);
+        if (req.method === "GET") return await bundleJson(env);
+      }
+      if (req.method === "GET" && url.pathname === "/robots.txt") return text(ROBOTS);
+      if (req.method === "GET" && url.pathname === "/sitemap.xml") return await sitemap(env);
       const up = url.pathname.match(/^\/updates(?:\/(\d{4}\.\d{1,2}))?\/?$/);
       if (req.method === "GET" && up) {
         const pg = updatesPage(await radarBundle(env), up[1], esc);
-        return pg ? html(page(pg.title, pg.body)) : new Response("Not found", { status: 404 });
+        if (!pg) return new Response("Not found", { status: 404 });
+        const head = `<meta name="description" content="${esc(pg.description)}"><link rel="canonical" href="${SITE}/updates/${esc(pg.version)}">`;
+        return html(page(pg.title, pg.body, false, head));
       }
       const m = url.pathname.match(/^\/r\/([0-9a-f-]{36})$/);
-      if (req.method === "GET" && m) return await view(m[1], env);
+      if (req.method === "GET" && m) {
+        const res = await view(m[1], env);
+        res.headers.set("x-robots-tag", "noindex");   // reports are private; keep them out of search
+        return res;
+      }
       return new Response("Not found", { status: 404 });
     } catch (e) {
       console.error(e);
@@ -256,30 +272,28 @@ export async function generate(id, env, fetchImpl = fetch) {
   const key = `r:${id}`;
   const rec = JSON.parse((await env.REPORTS.get(key)) || "null");
   if (!rec || rec.report) return;
-  const res = await fetchImpl("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({
-      model: env.MODEL || "claude-sonnet-5-5",
-      max_tokens: 4000,
-      messages: [{ role: "user", content: rec.analysis.kind === "stack"
-        ? STACK_PROMPT + JSON.stringify({ findings: rec.analysis, stack_radar: rec.stack_radar })
-        : PROMPT + JSON.stringify(rec.analysis) }],
-    }),
-  });
-  if (!res.ok) {
-    rec.error = `Report generation failed (${res.status}). We'll retry when you reload.`;
-  } else {
-    const data = await res.json();
-    rec.report = data.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+  const prompt = rec.analysis.kind === "stack"
+    ? STACK_PROMPT + JSON.stringify({ findings: rec.analysis, stack_radar: rec.stack_radar })
+    : PROMPT + JSON.stringify(rec.analysis);
+  try {
+    const out = await writeReport(prompt, env, fetchImpl);   // Gemini or Claude, each the other's backup
+    rec.report = out.text;
+    rec.report_by = out.by;
     delete rec.error;
+    if (out.errors.length) console.warn(`report ${id}: written by ${out.by} after ${out.errors.join(" | ")}`);
+    await event(env, "report", { by: out.by, fallback: out.errors.length > 0 });
+  } catch (e) {
+    console.error(`report ${id} failed: ${e.message}`);
+    rec.error = "Report generation failed. We'll retry when you reload.";
+    await event(env, "report_fail");
   }
   await env.REPORTS.put(key, JSON.stringify(rec), { expirationTtl: TTL });
 }
 
 // ---------- pages ----------
-// Public release bundle from update-radar (release notes only), cached in KV for 6 hours.
-// KV key radar:bundle holds the bundle (written on each release, or cached from RADAR_BUNDLE_URL).
+// Public release bundle from update-radar (release notes only).
+// KV key radar:bundle holds it: published by update-radar's Action after every run (publish.js, no TTL),
+// or cached for 6 hours from RADAR_BUNDLE_URL. Falls back to the built-in copy.
 export async function radarBundle(env, fetchImpl = fetch, builtin = BUILTIN_BUNDLE) {
   const cached = await env.REPORTS.get("radar:bundle");
   if (cached) return JSON.parse(cached);
@@ -287,11 +301,39 @@ export async function radarBundle(env, fetchImpl = fetch, builtin = BUILTIN_BUND
   try {
     const res = await fetchImpl(env.RADAR_BUNDLE_URL);
     if (!res.ok) return builtin || null;
-    const b = await res.json();
+    const b = validateBundle(await res.json());
+    if (!b) return builtin || null;
     await env.REPORTS.put("radar:bundle", JSON.stringify(b), { expirationTtl: 6 * 3600 });
     return b;
   } catch { return builtin || null; }
 }
+
+// GET /api/radar/bundle: the public release data (no customer data). The add-on's release alerts read
+// this and match it on the customer's own machine. caretaker_open tells it whether to mention Caretaker.
+async function bundleJson(env) {
+  const b = await radarBundle(env);
+  if (!b) return json({ error: "No release data yet" }, 404);
+  return new Response(JSON.stringify({ ...b, caretaker_open: !!env.STRIPE_LINK_CARE }), {
+    headers: { "content-type": "application/json", "cache-control": "public, max-age=900" },
+  });
+}
+
+const SITE = "https://check.spotty-connection.fun";
+const ROBOTS = `User-agent: *\nDisallow: /r/\nDisallow: /api/\nDisallow: /key\nSitemap: ${SITE}/sitemap.xml\n`;
+
+async function sitemap(env) {
+  const b = await radarBundle(env);
+  const versions = b && b.versions ? Object.keys(b.versions).sort(vcmp).reverse() : [];
+  const urls = ["/", ...versions.map((v) => `/updates/${v}`), "/terms", "/privacy"];
+  const body = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    urls.map((u) => `<url><loc>${esc(SITE + u)}</loc></url>`).join("\n") + "\n</urlset>\n";
+  return new Response(body, { headers: { "content-type": "application/xml; charset=utf-8" } });
+}
+
+// One-click install: adds the repository and opens the add-on page in the visitor's own Home Assistant.
+// The slug prefix is sha1(repository URL)[:8], the same for every install.
+const REPO_URL = "https://github.com/dmzickus/ha-healthcheck";
+const INSTALL_URL = `https://my.home-assistant.io/redirect/supervisor_addon/?addon=991a8bc5_ha_healthcheck&repository_url=${encodeURIComponent(REPO_URL)}`;
 
 async function view(id, env) {
   const rec = JSON.parse((await env.REPORTS.get(`r:${id}`)) || "null");
@@ -320,7 +362,7 @@ function landing(env = {}) {
   const pricing = `<h2 id="pricing">Plans</h2>
   <div class="plans">
   <div class="plan"><h3>Health Check</h3><p class="price">One-time</p><p>Full report with step-by-step fixes.</p><small>Install the add-on and run a check.</small></div>
-  <div class="plan"><h3>${PLANS.care.name}</h3><p class="price">$${PLANS.care.price}/mo</p><p>Weekly check by email. One-tap fixes: backups, stuck integrations, leftover and dead entities. Nothing changes until you approve it.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
+  <div class="plan" id="caretaker"><h3>${PLANS.care.name}</h3><p class="price">$${PLANS.care.price}/mo</p><p>Weekly check by email. One-tap fixes: backups, stuck integrations, leftover and dead entities. Nothing changes until you approve it.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
   <div class="plan"><h3>${PLANS.care_plus.name}</h3><p class="price">$${PLANS.care_plus.price}/mo</p><p>Everything in Caretaker, plus one human fix a month for the things buttons can't fix.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
   </div>
   <p><b>Custom builds</b> (new automations, dashboards, ESP32 devices): email <a href="mailto:${builds}">${builds}</a> for a quote.</p>
@@ -333,11 +375,15 @@ function landingBase() {
   <h1>Find what's broken in your Home Assistant.</h1>
   <p>A read-only check that finds failing integrations, dead devices, broken automations, log spam and risky backups,
   then explains exactly how to fix each one.</p>
+  <p><a class="btn" href="${esc(INSTALL_URL)}">Add to Home Assistant</a></p>
+  <p><small>Or add this repository by hand under Settings › Apps › App store › ⋮ › Repositories: <code>${REPO_URL}</code></small></p>
+  <p>Updating soon? <a href="/updates">See every breaking change in the newest Home Assistant release, one sentence each</a>.
+  The add-on also tells you, right in Home Assistant, which ones hit your setup each time a release comes out.</p>
   <h2>Your token never leaves your house</h2>
   <ul><li>The check runs <b>inside your network</b> as an add-on. Home Assistant grants it access, so there's no token to create or paste.</li>
   <li>You see <b>exactly what will be sent</b> before anything leaves, and secrets, IPs, emails and locations are stripped first.</li>
   <li>The collector is <a href="https://github.com/dmzickus/ha-healthcheck">open source</a>. Read it before you run it.</li></ul>
-  <h2>How it works</h2><ol><li>Add the repository and install the add-on.</li><li>Run the check and review the preview.</li>
+  <h2>How it works</h2><ol><li><a href="${esc(INSTALL_URL)}">Add the repository</a> and install the add-on.</li><li>Run the check and review the preview.</li>
   <li>Get a free score and top issues. Unlock the full report with fixes.</li></ol>
   <h2>Run Immich, Jellyfin or the *arr apps in Docker?</h2>
   <p><b>Stack Check</b> does the same for your Docker host: crash-looping and unhealthy containers, failed Immich jobs and
@@ -346,9 +392,9 @@ function landingBase() {
   read-only allowlist proxy. <a href="https://github.com/dmzickus/ha-healthcheck/tree/main/stack_check">Set it up →</a></p><!--pricing-->`);
 }
 
-function page(title, body, refresh = false) {
+function page(title, body, refresh = false, head = "") {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-${refresh ? '<meta http-equiv="refresh" content="10">' : ""}<title>${esc(title)}</title><style>
+${refresh ? '<meta http-equiv="refresh" content="10">' : ""}<title>${esc(title)}</title>${head}<style>
 body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#1d1d1f}
 a.btn{display:inline-block;background:#0b6bcb;color:#fff;padding:.7rem 1.2rem;border-radius:8px;text-decoration:none}
 code{background:#f5f5f7;padding:0 .3rem;border-radius:4px}h3{margin-bottom:.2rem}
@@ -382,3 +428,4 @@ export function markdown(md) {
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 const html = (s, status = 200) => new Response(s, { status, headers: { "content-type": "text/html; charset=utf-8" } });
+const text = (s, status = 200) => new Response(s, { status, headers: { "content-type": "text/plain; charset=utf-8" } });

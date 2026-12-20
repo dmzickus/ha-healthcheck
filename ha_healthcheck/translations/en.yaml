@@ -1,0 +1,15 @@
+configuration:
+  server_url:
+    name: Server
+    description: Where checks are sent when you press Send. Leave as is.
+  run_on_start:
+    name: Self-test on start
+    description: Run a check when the add-on starts and print a summary to the log. Nothing is sent.
+  caretaker_key:
+    name: Caretaker key
+    description: Paste the key from your Caretaker welcome email to turn on weekly checks and one-tap fixes.
+  release_alerts:
+    name: Release alerts
+    description: >-
+      When a new Home Assistant release comes out, show a notification listing which of its breaking
+      changes affect this setup. Matched on this device; only the public release notes are downloaded.

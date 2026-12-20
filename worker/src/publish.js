@@ -1,0 +1,129 @@
+// Release data publishing. update-radar's Action POSTs site/radar-bundle.json to /api/radar/bundle
+// after every run, so /updates and every report's "Safe to update?" stay current with no deploy.
+//
+// Auth is GitHub Actions OIDC: GitHub signs a short-lived token naming the repo and branch, and we
+// check it against GitHub's public keys. There is no shared secret to leak or rotate.
+// Vars: RADAR_REPO_ID + RADAR_OWNER_ID (numeric GitHub ids, which survive renames), RADAR_OIDC_AUD.
+import { vkey } from "./radar.js";
+
+export const ISSUER = "https://token.actions.githubusercontent.com";
+const JWKS_URL = `${ISSUER}/.well-known/jwks`;
+export const MAX_BUNDLE = 1_500_000;
+const VER = /^\d{4}\.\d{1,2}$/;
+const KINDS = new Set(["breaking", "narrow", "cosmetic", "no_action", ""]);
+const PR = /^https:\/\/github\.com\/home-assistant\/[\w.-]+\/pull\/\d+$/;
+
+export const vcmp = (a, b) => { const x = vkey(a), y = vkey(b); return x[0] - y[0] || x[1] - y[1]; };
+
+const b64u = (s) => {
+  const t = s.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(t + "===".slice((t.length + 3) % 4)), (c) => c.charCodeAt(0));
+};
+const jsonPart = (s) => JSON.parse(new TextDecoder().decode(b64u(s)));
+
+let jwks = { at: 0, keys: null };
+export function resetJwksCache() { jwks = { at: 0, keys: null }; }
+
+async function keyFor(kid, fetchImpl, now) {
+  let jwk = jwks.keys && now - jwks.at < 3600_000 ? jwks.keys.find((k) => k.kid === kid) : null;
+  // Unknown or stale: GitHub may have rotated keys. Refetch, at most once a minute.
+  if (!jwk && (!jwks.keys || now - jwks.at > 60_000)) {
+    const res = await fetchImpl(JWKS_URL);
+    if (!res.ok) throw new Error(`jwks http ${res.status}`);
+    const body = await res.json();
+    if (!body || !Array.isArray(body.keys)) throw new Error("jwks shape");
+    jwks = { at: now, keys: body.keys };
+    jwk = body.keys.find((k) => k.kid === kid);
+  }
+  if (!jwk || jwk.kty !== "RSA" || !jwk.n || !jwk.e) throw new Error("unknown signing key");
+  return crypto.subtle.importKey("jwk", { kty: "RSA", n: jwk.n, e: jwk.e },
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+}
+
+// Returns the token's claims, or throws. `want` = { aud, repoId, ownerId }; branch is always main.
+export async function verifyGithubOidc(token, want, { now = Date.now(), fetchImpl = fetch } = {}) {
+  if (!want || !want.aud || !want.repoId || !want.ownerId) throw new Error("not configured");
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3) throw new Error("malformed");
+  let header, claims, sig;
+  try { header = jsonPart(parts[0]); claims = jsonPart(parts[1]); sig = b64u(parts[2]); }
+  catch { throw new Error("malformed"); }
+  if (!header || header.alg !== "RS256" || typeof header.kid !== "string") throw new Error("alg");
+  const key = await keyFor(header.kid, fetchImpl, now);
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, sig, new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  if (!ok) throw new Error("signature");
+  if (!claims || typeof claims !== "object") throw new Error("claims");
+  const t = Math.floor(now / 1000), skew = 60;
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (claims.iss !== ISSUER) throw new Error("iss");
+  if (!aud.includes(want.aud)) throw new Error("aud");
+  if (typeof claims.exp !== "number" || claims.exp < t - skew) throw new Error("expired");
+  if (typeof claims.nbf === "number" && claims.nbf > t + skew) throw new Error("not yet valid");
+  if (typeof claims.iat === "number" && claims.iat > t + skew) throw new Error("issued in the future");
+  if (String(claims.repository_id) !== String(want.repoId)) throw new Error("repository");
+  if (String(claims.repository_owner_id) !== String(want.ownerId)) throw new Error("owner");
+  if (claims.ref !== "refs/heads/main") throw new Error("ref");
+  return claims;
+}
+
+// Strict copy of a release bundle: known keys only, bounded sizes, PR links only to home-assistant repos
+// (they end up in href attributes). Returns null if the shape is wrong anywhere.
+export function validateBundle(b) {
+  if (!b || typeof b !== "object" || Array.isArray(b) || !b.versions || typeof b.versions !== "object") return null;
+  const entries = Object.entries(b.versions);
+  if (!entries.length || entries.length > 60) return null;
+  const s = (x, n) => (typeof x === "string" ? x.slice(0, n) : "");
+  const strs = (x, n, m) => (Array.isArray(x) ? x.filter((y) => typeof y === "string").slice(0, n).map((y) => y.slice(0, m)) : []);
+  const versions = {};
+  for (const [v, rel] of entries) {
+    if (!VER.test(v) || !rel || typeof rel !== "object" || !Array.isArray(rel.changes) || rel.changes.length > 400) return null;
+    const changes = [];
+    for (const c of rel.changes) {
+      if (!c || typeof c !== "object" || typeof c.title !== "string" || !c.title.trim()) return null;
+      changes.push({
+        title: s(c.title, 200), domains: strs(c.domains, 40, 64), no_action: c.no_action === true,
+        pr: typeof c.pr === "string" && PR.test(c.pr) ? c.pr : null,
+        summary: s(c.summary, 600), affects: s(c.affects, 400), action: s(c.action, 400),
+        kind: KINDS.has(c.kind) ? c.kind : "", applies_if: strs(c.applies_if, 12, 80),
+      });
+    }
+    versions[v] = { channel: rel.channel === "beta" ? "beta" : "stable", changes };
+  }
+  const sorted = Object.keys(versions).sort(vcmp);
+  const latest = typeof b.latest === "string" && versions[b.latest] ? b.latest : sorted[sorted.length - 1];
+  return { latest, versions, checked: strs(b.checked, 1000, 260) };
+}
+
+const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+
+// POST /api/radar/bundle
+export async function publishBundle(req, env, opts = {}) {
+  if (!env.RADAR_REPO_ID || !env.RADAR_OWNER_ID) return json({ error: "Publishing isn't configured" }, 503);
+  const m = (req.headers.get("authorization") || "").match(/^Bearer (\S+)$/);
+  let claims;
+  try {
+    claims = await verifyGithubOidc(m && m[1], {
+      aud: env.RADAR_OIDC_AUD || "https://check.spotty-connection.fun", repoId: env.RADAR_REPO_ID, ownerId: env.RADAR_OWNER_ID,
+    }, opts);
+  } catch (e) {
+    console.warn("radar publish rejected:", e.message);
+    return json({ error: "Unauthorized" }, 401);
+  }
+  if (Number(req.headers.get("content-length") || 0) > MAX_BUNDLE) return json({ error: "Too large" }, 413);
+  const text = await req.text();
+  if (text.length > MAX_BUNDLE) return json({ error: "Too large" }, 413);
+  let raw;
+  try { raw = JSON.parse(text); } catch { return json({ error: "Bad JSON" }, 400); }
+  const bundle = validateBundle(raw);
+  if (!bundle) return json({ error: "Bad bundle" }, 400);
+  const cur = JSON.parse((await env.REPORTS.get("radar:bundle")) || "null");
+  if (cur && cur.latest && vcmp(bundle.latest, cur.latest) < 0)
+    return json({ error: `Refusing to replace ${cur.latest} with older ${bundle.latest}` }, 409);
+  await env.REPORTS.put("radar:bundle", JSON.stringify(bundle));
+  const meta = {
+    published: opts.now || Date.now(), latest: bundle.latest, versions: Object.keys(bundle.versions).length,
+    sha: String(claims.sha || "").slice(0, 40), run: String(claims.run_id || "").slice(0, 20),
+  };
+  await env.REPORTS.put("radar:meta", JSON.stringify(meta));
+  return json({ ok: true, ...meta });
+}

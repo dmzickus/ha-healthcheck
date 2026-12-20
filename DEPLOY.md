@@ -12,16 +12,37 @@ digest email a day and an alert if anything trips.
 - Still needed: a Resend API key with sending access (Resend → API Keys), stored as the Worker secret `RESEND_API_KEY`.
 
 ### 2. Stripe
-1. Settings → Public details: set the terms URL `https://check.spotty-connection.fun/terms` and privacy URL `/privacy`.
-2. Products: **Caretaker** $12/month, **Caretaker+** $29/month.
-3. A Payment Link for each. Metadata `plan=care` / `plan=care_plus`. Turn on "Require customers to accept your terms of service".
-4. Settings → Billing → Customer portal: turn on, allow cancel at period end. Copy the portal login link.
-5. Developers → Webhooks → endpoint `https://check.spotty-connection.fun/api/stripe-webhook`, events:
+**Use Managed Payments (Stripe as merchant of record).** A seller outside the EU owes EU VAT on
+digital services to EU consumers from the first sale (no threshold). With Managed Payments, Stripe
+calculates, collects, files and remits sales tax/VAT/GST in 80+ countries, and handles fraud,
+disputes and transaction support. Cost: 3.5% per transaction on top of normal Stripe fees (2.9% + 30¢
+for US cards), so about 42¢ extra on a $12 Caretaker month. Customers see the purchase as
+"Sold through Link", and Link sends their receipts. By default Link may approve refunds within 60 days
+without asking you (Settings → Managed Payments to change that). Only *fully automated digital
+products* qualify, so:
+
+| Product | Managed Payments? |
+|---|---|
+| Health Check report (one-time) | Yes, with a SaaS tax code such as `txcd_10103000` (SaaS, personal use) |
+| Caretaker $12/mo | Yes, same tax code |
+| Caretaker+ $29/mo (includes a human fix) | **No.** Launch without it: leave `STRIPE_LINK_CARE_PLUS` empty and the site shows "Opening soon" |
+| Custom builds (builds@) | **No** (professional services). Quote and invoice them separately |
+
+(Not tax advice: pick the tax code you're comfortable with.)
+
+1. Settings → Public details: set the terms URL `https://check.spotty-connection.fun/terms` and privacy URL `/privacy`. Set a support email under Business details (Link escalates to it).
+2. Settings → Managed Payments: turn it on (Stripe does an eligibility review).
+3. Products: **Health Check** (one-time) and **Caretaker** $12/month, each with tax code `txcd_10103000`. Skip **Caretaker+** for now.
+4. A Payment Link for each, with Managed Payments on. Metadata `plan=care` on the Caretaker link. Turn on "Require customers to accept your terms of service".
+5. Settings → Billing → Customer portal: turn on, allow cancel at period end. Copy the portal login link.
+6. Developers → Webhooks → endpoint `https://check.spotty-connection.fun/api/stripe-webhook`, events:
    `checkout.session.completed`, `customer.subscription.updated`, `customer.subscription.deleted`. Copy the signing secret.
 
 ### 3. Worker (deploys from GitHub via Workers Builds)
-Cloudflare → Workers & Pages → Create → Import a repository → `dmzickus/ha-healthcheck`:
-root directory `worker`, build command `npm ci && npm test`, deploy command `npx wrangler deploy`.
+Connect this once; nothing else deploys the Worker by itself. The Worker already exists, so open it:
+Workers & Pages → `ha-healthcheck` → Settings → Build → Connect → `dmzickus/ha-healthcheck`
+(or for a fresh account: Create → Import a repository). Root directory `worker`, build command
+`npm ci && npm test`, deploy command `npx wrangler deploy`.
 Every push to `main` then tests and deploys; a failing test blocks the deploy.
 Secrets go in the Worker's Settings → Variables and Secrets (type Secret).
 
@@ -30,14 +51,28 @@ Put the two Payment Links and the portal link in `worker/wrangler.toml` (`STRIPE
 `STRIPE_LINK_CARE_PLUS`, `STRIPE_PORTAL_LINK`), then on the machine with wrangler logged in:
 ```bash
 cd worker && npm ci
+npx wrangler secret put GEMINI_API_KEY      # writes the paid reports (REPORT_MODEL=gemini)
+npx wrangler secret put ANTHROPIC_API_KEY   # optional: backup writer once it has credits
 npx wrangler secret put RESEND_API_KEY
 npx wrangler secret put STRIPE_WEBHOOK_SECRET
 npx wrangler secret put ADMIN_TOKEN        # 16+ random chars; keep it in your vault
 npx wrangler deploy
 ```
 
-### Update Radar data
-The Worker ships a built-in copy of update-radar's `site/radar-bundle.json` as `worker/src/radar-bundle.js`, used when KV key `radar:bundle` is empty. To refresh after a new HA release: regenerate the file from update-radar (`export default <json>;`) and push; Workers Builds redeploys. A KV copy (`wrangler kv key put radar:bundle ... --binding REPORTS --remote`) overrides it without a deploy.
+### Update Radar data (automatic)
+update-radar's **Release watch** Action runs twice a day and, after committing, POSTs
+`site/radar-bundle.json` to `/api/radar/bundle`. It proves who it is with a GitHub OIDC token
+(signed by GitHub, naming the repo and branch); the Worker checks the signature against GitHub's
+public keys and pins the repo and owner by numeric id (`RADAR_REPO_ID`, `RADAR_OWNER_ID` in
+`wrangler.toml`), branch `main`. There's no secret to set or rotate. The bundle is validated
+(shape, sizes, PR links only to `github.com/home-assistant/`) and must never go backwards in version.
+/updates, the sitemap, every report's "Safe to update?" and the add-on's release alerts read it.
+
+The daily digest shows the data's age and flags it under "Needs you" if nothing arrived for 36 hours.
+Until the Worker with this endpoint is deployed, the Action logs a warning instead of failing.
+
+Fallbacks: `worker/src/radar-bundle.js` is a built-in copy used when KV is empty. A manual KV
+write (`wrangler kv key put radar:bundle ... --binding REPORTS --remote`) also works.
 
 ### 4. Smoke test (5 minutes)
 ```bash

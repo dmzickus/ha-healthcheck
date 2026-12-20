@@ -9,8 +9,10 @@ binding = "REPORTS"
 id = "d12d3f96d8424c3fb1e35f29448b5141"
 
 [vars]
-MODEL = "claude-sonnet-5-5"
-FREE_MODE = "0"                 # "1" = full AI reports free (needs ANTHROPIC_API_KEY secret first)
+REPORT_MODEL = "gemini"         # Gemini writes reports, Claude is the backup; "" = Claude first (Anthropic has no credits yet)
+GEMINI_MODEL = "gemini-3.5-flash-lite"  # same model as hvac-lead-catcher
+MODEL = "claude-sonnet-5-5"     # Claude model (backup, or first choice when REPORT_MODEL is empty)
+FREE_MODE = "0"                 # "1" = full AI reports free (needs GEMINI_API_KEY or ANTHROPIC_API_KEY secret first)
 STRIPE_PAYMENT_LINK = ""        # e.g. https://buy.stripe.com/xxxx
 STRIPE_LINK_CARE = ""           # $12/mo subscription Payment Link (metadata plan=care)
 STRIPE_LINK_CARE_PLUS = ""      # $29/mo subscription Payment Link (metadata plan=care_plus)
@@ -19,9 +21,14 @@ STRIPE_PORTAL_LINK = ""         # Stripe customer portal login link (cancel/bill
 OPS_EMAIL = "dmzickus@wpi.edu"  # breaker alerts + daily digest
 DIGEST_HOUR_UTC = "13"          # 8am Eastern
 BUILDS_EMAIL = "builds@spotty-connection.fun"
-RADAR_BUNDLE_URL = ""           # update-radar's public bundle, e.g. https://update-radar.pages.dev/radar-bundle.json
+RADAR_BUNDLE_URL = ""           # optional pull source; normally update-radar pushes instead (below)
+# update-radar's Release watch Action POSTs radar-bundle.json to /api/radar/bundle after every run.
+# It proves who it is with a GitHub OIDC token, checked against these ids (not secrets; ids survive renames).
+RADAR_REPO_ID = "1502670056"    # dmzickus/update-radar
+RADAR_OWNER_ID = "179752925"    # dmzickus
+RADAR_OIDC_AUD = "https://check.spotty-connection.fun"
 
-# Secrets (npx wrangler secret put NAME): ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
+# Secrets (npx wrangler secret put NAME): GEMINI_API_KEY and/or ANTHROPIC_API_KEY, STRIPE_WEBHOOK_SECRET, RESEND_API_KEY, ADMIN_TOKEN
 
 
 # Hourly: circuit breaker; the DIGEST_HOUR_UTC run also emails the daily digest.

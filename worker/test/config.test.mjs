@@ -15,5 +15,12 @@ test("routes, KV, cron and vars are where wrangler expects them", { skip: !cfg &
   assert.equal(cfg.kv_namespaces[0].binding, "REPORTS");
   assert.deepEqual(cfg.triggers.crons, ["17 * * * *"]);
   for (const k of ["OPS_EMAIL", "BUILDS_EMAIL", "EMAIL_FROM", "DIGEST_HOUR_UTC", "STRIPE_PORTAL_LINK", "STRIPE_LINK_CARE", "STRIPE_LINK_CARE_PLUS"]) assert.ok(k in cfg.vars, k);
-  for (const secret of ["ADMIN_TOKEN", "RESEND_API_KEY", "STRIPE_WEBHOOK_SECRET", "ANTHROPIC_API_KEY"]) assert.ok(!(secret in cfg.vars), `${secret} must be a secret, not a var`);
+  // Release-data publishing: pinned to update-radar by numeric id, audience is this Worker.
+  assert.match(cfg.vars.RADAR_REPO_ID, /^\d+$/);
+  assert.match(cfg.vars.RADAR_OWNER_ID, /^\d+$/);
+  assert.equal(cfg.vars.RADAR_OIDC_AUD, "https://check.spotty-connection.fun");
+  for (const secret of ["ADMIN_TOKEN", "RESEND_API_KEY", "STRIPE_WEBHOOK_SECRET", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"]) assert.ok(!(secret in cfg.vars), `${secret} must be a secret, not a var`);
+  // Reports default to Gemini while Anthropic has no credits.
+  assert.equal(cfg.vars.REPORT_MODEL, "gemini");
+  assert.equal(cfg.vars.GEMINI_MODEL, "gemini-3.5-flash-lite");
 });

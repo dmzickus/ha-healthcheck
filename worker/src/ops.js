@@ -146,11 +146,21 @@ export async function digest(env, now = Date.now()) {
   if (policy.disabled_types.length) attention.push(`Turned off: ${policy.disabled_types.join(", ")}`);
   if (n("breaker")) attention.push(`Breaker tripped ${n("breaker")}x`);
   if (n("email_fail")) attention.push(`${n("email_fail")} emails failed to send (check Resend)`);
+  if (n("report_fail")) attention.push(`${n("report_fail")} paid reports failed to write (check GEMINI_API_KEY / ANTHROPIC_API_KEY)`);
+  const fellBack = evts.filter((e) => e.k === "report" && e.fallback).length;
+  if (fellBack) attention.push(`${fellBack} reports needed the backup AI (the first choice failed; see Worker logs)`);
+  // Release data: update-radar's Action publishes every ~12h, so >36h of silence means it's failing.
+  const radar = JSON.parse((await env.REPORTS.get("radar:meta")) || "null");
+  const radarAge = radar && radar.published ? Math.round((now - radar.published) / 3600000) : null;
+  if (env.RADAR_REPO_ID && (radarAge === null || radarAge > 36))
+    attention.push(radarAge === null ? "Release data has never been published (check update-radar's Release watch Action)"
+      : `Release data is ${radarAge}h old (check update-radar's Release watch Action)`);
   const html = `<div style="font-family:system-ui,sans-serif;line-height:1.5">
 <h2 style="margin:0">Caretaker, last 24h</h2>
 ${attention.length ? `<p style="color:#b00"><b>Needs you:</b><br>${attention.join("<br>")}</p>` : "<p>Nothing needs you.</p>"}
 <p><b>${subs.active}</b> active (${subs.care || 0} Caretaker, ${subs.care_plus || 0} Caretaker+) · ~$${subs.mrr}/mo · ${n("signup")} new · ${n("cancel")} canceled · ${n("checkin")} check-ins · ${n("recover")} key recoveries</p>
-<table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>Fix</th><th>Applied</th><th>Failed</th><th>Entities changed</th></tr>${fixRows}</table></div>`;
+<table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>Fix</th><th>Applied</th><th>Failed</th><th>Entities changed</th></tr>${fixRows}</table>
+<p>Update Radar data: ${radar ? `${escHtml(radar.latest)}, published ${radarAge}h ago` : "built-in copy (not published yet)"}</p></div>`;
   const subject = `${attention.length ? "⚠ " : ""}Caretaker: ${subs.active} active, ${n("signup")} new, ${n("checkin")} check-ins`;
   return { subject, html, attention, subs, stats, counts: { signup: n("signup"), cancel: n("cancel"), checkin: n("checkin") } };
 }
@@ -194,7 +204,8 @@ export function privacyPage(env) {
 <p>The add-on only reads your setup. It sends a <b>scrubbed summary</b>: counts, integration names, versions and findings. It never sends your access token, IP addresses, locations, names of people or anything from your camera or history. You can preview exactly what's sent in the add-on before anything leaves your network.</p>
 <p><b>Stack Check</b> (Docker) works the same way: your API keys stay in your own <code>.env</code>, and it sends counts, versions and findings only. Media titles, library names, indexers, download clients, file paths, hostnames and usernames are dropped before anything is sent.</p>
 <p><b>Caretaker</b> also sends the titles of proposed fixes. Which entities and integrations a fix touches stays on your machine.</p>
-<p><b>What we keep:</b> your email and subscription status (for as long as you subscribe), check results and fix outcomes (60 days), and Stripe's billing records. We don't sell or share data. Emails are sent through Resend; payments go through Stripe.</p>
+<p><b>Reports:</b> a paid report is written by an AI model from the scrubbed findings only: Google's Gemini API, with Anthropic's API as the backup. While we're on Gemini's free tier, Google may use what's sent to improve its products, and its reviewers may read it. That's one more reason nothing personal is ever in the findings.</p>
+<p><b>What we keep:</b> your email and subscription status (for as long as you subscribe), check results and fix outcomes (60 days), and Stripe's billing records. We don't sell data. Emails are sent through Resend; payments go through Stripe.</p>
 <p><b>Delete your data:</b> cancel and email ${escHtml(env.BUILDS_EMAIL || "builds@spotty-connection.fun")}; we delete it within 30 days.</p>`);
 }
 

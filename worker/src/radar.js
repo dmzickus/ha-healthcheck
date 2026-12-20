@@ -136,5 +136,11 @@ export function updatesPage(bundle, version, esc) {
       (c.pr ? ` <small><a href="${esc(c.pr)}">PR</a></small>` : "") + `</li>`).join("") + "</ul>";
   }
   body += `<p><small>Summaries are AI-written from the official release notes and can be wrong. Not affiliated with Home Assistant or the Open Home Foundation.</small></p>`;
-  return { title: `Before you update to Home Assistant ${v}`, body };
+  // Title and description carry the words people search for ("Home Assistant 2027.1 breaking changes").
+  const beta = rel.channel === "beta" ? " (beta)" : "";
+  return {
+    title: `Home Assistant ${v}${beta} breaking changes: what will break?`,
+    description: `All ${rel.changes.length} backward-incompatible changes in Home Assistant ${v}${beta}, one sentence each, sorted by what can actually break, with who's affected and what to do.`,
+    version: v, body,
+  };
 }

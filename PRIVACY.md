@@ -18,9 +18,20 @@ file contents. The add-on reads your config folder read-only for this.
 **How:** everything is collected and analysed on your own machine. Before any upload you see the
 exact JSON. You can also download it, or generate a free offline report and send nothing.
 
-**Retention:** submissions and reports are deleted after 30 days. Findings are sent to Anthropic's
-API to write the report and aren't used for anything else. Update Radar facts are matched
-by code; no AI sees them.
+**Retention:** submissions and reports are deleted after 30 days.
+
+**Who writes the report:** the scrubbed findings are sent to Google's Gemini API to write the paid
+report, with Anthropic's API as the backup. While the Gemini key is on Google's free tier, Google may
+use what's sent to improve its products, and its reviewers may read it. That's one more reason
+nothing personal is ever in the findings. Update Radar facts are matched by code; no AI sees them.
+
+**Release alerts (on by default, free):** about twice a day the add-on downloads the public list of
+Home Assistant breaking changes from `check.spotty-connection.fun/api/radar/bundle`. That request
+carries no information about your setup (like any web request, the server sees your IP address and
+the add-on version). When a new stable release is out, the add-on matches it against your setup
+**on your machine** and shows one Home Assistant notification listing what affects you. That
+notification is the only thing it writes, and it's dismissed once you've updated. Turn alerts off with
+the add-on's **Release alerts** option.
 
 The collector is open source: read `ha_healthcheck/healthcheck/` to verify all of this.
 

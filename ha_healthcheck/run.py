@@ -1,4 +1,5 @@
-"""Add-on entry: read options, optionally run once (log only, nothing sent), start Caretaker (if subscribed) and the ingress UI."""
+"""Add-on entry: read options, optionally run once (log only, nothing sent), start Caretaker (if subscribed),
+release alerts (unless turned off) and the ingress UI."""
 import json
 import os
 import threading
@@ -31,5 +32,10 @@ from healthcheck.web import serve  # noqa: E402
 if os.environ.get("CARETAKER_KEY"):
     from healthcheck.caretaker import loop  # noqa: E402
     threading.Thread(target=loop, args=(os.environ["CARETAKER_KEY"],), daemon=True).start()
+
+if opts.get("release_alerts", True):
+    # Downloads public release notes only and matches them on this machine; see release_alerts.py.
+    from healthcheck.release_alerts import loop as alerts_loop  # noqa: E402
+    threading.Thread(target=alerts_loop, daemon=True).start()
 
 serve()
