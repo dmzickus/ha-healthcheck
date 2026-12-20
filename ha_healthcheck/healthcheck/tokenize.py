@@ -40,8 +40,12 @@ class Tokenizer:
         self.fwd: dict[str, str] = {}   # real value -> token
         self.rev: dict[str, str] = {}   # token -> real value
         self.count: dict[str, int] = {}
+        self.display: dict[str, str] = {}   # person token -> how to write it in prose
         for tok, real in (mapping or {}).items():
-            self._remember(tok, real)
+            if tok.endswith("~display"):
+                self.display[tok[:-8]] = real
+            else:
+                self._remember(tok, real)
         self._name_res = [re.compile(r"(?<![a-zA-Z0-9])" + re.escape(n) + r"(?=(?:['\u2019_]?s)?(?![a-zA-Z0-9]))", re.I)
                           for n in self.names]
 
@@ -61,7 +65,11 @@ class Tokenizer:
         return tok
 
     def mapping(self) -> dict:
-        return dict(self.rev)
+        out = dict(self.rev)
+        for tok, disp in self.display.items():
+            if disp != out.get(tok):
+                out[tok + "~display"] = disp
+        return out
 
     # ---- outgoing ----
     def text(self, s: str) -> str:
@@ -70,9 +78,34 @@ class Tokenizer:
         for kind, pat in _KINDS:
             s = pat.sub(lambda m, k=kind: self._tok(k, m.group(0)), s)
         for pat in self._name_res:
-            # The exact matched text gets its own token, so ids round-trip with their case.
-            s = pat.sub(lambda m: self._tok("person", m.group(0)), s)
+            # One token per person whatever the case ("Dylan", "dylan"), so the model can't mix up two
+            # tokens for one name. back() picks the case from where the token sits (see _restore).
+            s = pat.sub(lambda m: self._person(m.group(0)), s)
         return s
+
+    def _person(self, real: str) -> str:
+        low = real.lower()
+        tok = self.fwd.get(low) or self.fwd.get(real)
+        if not tok:
+            tok = self._tok("person", low)
+        self.display.setdefault(tok, real if real != low else low)
+        if real != low and self.display.get(tok) == low:
+            self.display[tok] = real
+        return tok
+
+    def _restore(self, m, s: str) -> str:
+        tok = m.group(0)
+        real = self.rev.get(tok)
+        if real is None:
+            return tok
+        if m.group(1) != "person":
+            return real
+        before = s[m.start() - 1] if m.start() else ""
+        after = s[m.end()] if m.end() < len(s) else ""
+        # Inside an id or slug (light.<person1>_s_lamp) names are lowercase; in prose, as the owner wrote them.
+        if (before and before in "._") or after == "_" or (before.isalnum() and before.islower()):
+            return real.lower()
+        return self.display.get(tok, real)
 
     def out(self, v):
         if isinstance(v, str):
@@ -87,7 +120,7 @@ class Tokenizer:
     # ---- incoming ----
     def back(self, v):
         if isinstance(v, str):
-            return _TOKEN.sub(lambda m: self.rev.get(m.group(0), m.group(0)), v)
+            return _TOKEN.sub(lambda m: self._restore(m, v), v)
         if isinstance(v, list):
             return [self.back(x) for x in v]
         if isinstance(v, dict):

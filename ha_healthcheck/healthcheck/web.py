@@ -59,6 +59,7 @@ async function care(){ const j=await (await fetch('caretaker')).json(); const c=
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 care();
 
+const LABEL={create_backup:"Make a backup",reload_integration:"Reload an integration",set_entity:"Change entity settings",remove_orphan_entities:"Remove leftover entities",upsert_automation:"Automation",upsert_script:"Script",upsert_dashboard_view:"Dashboard view",install_update:"Install an update"};
 const RISK={none:"#1a7f37",low:"#9a6700",medium:"#bc4c00",high:"#cf222e"};
 const ICON={pending:"○",running:"◐",done:"✓",failed:"✗",undone:"↺",skipped:"–",cancelled:"–"};
 let agentTimer=null;
@@ -84,7 +85,7 @@ async function agentView(){ const j=await (await fetch("agent")).json(); const c
       if(p.summary) h+="<p>"+esc(p.summary)+"</p>";
       if((p.needs_human||[]).length){h+="<h3>Needs you</h3><ul>";p.needs_human.forEach(x=>h+="<li>"+esc(x)+"</li>");h+="</ul>";}
       if(p.steps.length){h+="<h3>Plan</h3>";
-        p.steps.forEach(x=>{h+="<div class='note' style='margin:.5rem 0;background:#f5f5f7'><b>"+(ICON[x.status]||"")+" "+x.n+". "+esc(x.tool.replace(/_/g," "))+"</b> <small style='color:"+(RISK[x.risk]||"#333")+"'>risk: "+x.risk+"</small>";
+        p.steps.forEach(x=>{h+="<div class='note' style='margin:.5rem 0;background:#f5f5f7'><b>"+(ICON[x.status]||"")+" "+x.n+". "+esc(LABEL[x.tool]||x.tool.replace(/_/g," "))+"</b> <small style='color:"+(RISK[x.risk]||"#333")+"'>risk: "+x.risk+"</small>";
           if(x.why) h+="<br>"+esc(x.why);
           if(x.preview) h+="<pre style='max-height:220px'>"+esc(x.preview)+"</pre>";
           if(x.success) h+="<small>Done when: "+esc(x.success)+"</small><br>";

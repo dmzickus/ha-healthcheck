@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.4
+
+- Agent: one placeholder per person whatever the capitalization ("Dylan", "dylan"), with the right case restored locally (ids lowercase, prose as written). Fixes a mismatch where a plan could target `light.Dylan_s_lamp`.
+- Plain step names in the plan ("Reload an integration", "Automation", …).
+
 ## 0.9.3
 
 - Publish `sensor.caretaker_status` at startup.
