@@ -72,7 +72,7 @@ def _server_step(key: str, body: dict) -> dict:
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                  "User-Agent": f"ha-healthcheck/{VERSION}", "X-Addon-Version": VERSION})
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:
+        with urllib.request.urlopen(req, timeout=200) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:

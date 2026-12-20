@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.4
+
+- Agent: longer wait for the server (slow AI answers no longer fail the run).
+
 ## 0.6.3
 
 - Agent: the built-in checks (leftover and long-dead entities, reference-checked) are always added to the plan if the AI didn't cover them.

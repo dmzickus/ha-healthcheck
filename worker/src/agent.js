@@ -17,8 +17,9 @@ export const READ_TOOLS = ["get_overview", "list_unavailable", "list_integration
   "references", "get_logs", "get_history", "get_automation", "get_script", "list_repairs", "list_updates", "get_backups"];
 export const WRITE_TOOLS = ["create_backup", "reload_integration", "set_entity", "remove_orphan_entities",
   "upsert_automation", "upsert_script"];
-// Stronger models first (the agent plans multi-step work); the report model is the last fallback.
-export const AGENT_MODELS = "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash";
+// Optional stronger model(s) for the agent (comma list in the AGENT_MODEL var), tried before the report model.
+// Off by default: on the free tier the bigger Flash models were too slow for an interactive loop (timeouts).
+export const AGENT_MODELS = "";
 export const DAILY_STEPS = { care: 150, care_plus: 400 };
 const MAX_BODY = 400_000;
 
