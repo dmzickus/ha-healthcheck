@@ -33,6 +33,10 @@ from healthcheck.web import serve  # noqa: E402
 if os.environ.get("CARETAKER_KEY"):
     from healthcheck.caretaker import loop  # noqa: E402
     threading.Thread(target=loop, args=(os.environ["CARETAKER_KEY"],), daemon=True).start()
+    if opts.get("problem_alerts", True):
+        # Hourly local snapshot; alerts and starts an agent plan when something newly breaks (watch.py).
+        from healthcheck.watch import start as watch_start  # noqa: E402
+        watch_start(os.environ["CARETAKER_KEY"])
 
 if opts.get("release_alerts", True):
     # Downloads public release notes only and matches them on this machine; see release_alerts.py.

@@ -12,6 +12,7 @@
 import { sha256 } from "./caretaker.js";
 import { getPolicy, versionTooOld, event } from "./ops.js";
 import { writeReport } from "./writer.js";
+import { sendEmail } from "./caretaker.js";
 
 export const READ_TOOLS = ["get_overview", "list_unavailable", "list_integrations", "get_integration", "search_entities", "get_entity",
   "references", "get_logs", "get_history", "get_automation", "get_script", "list_repairs", "list_updates", "get_backups", "get_update_radar"];
@@ -110,6 +111,43 @@ export function cleanMove(m) {
   }
   if (m.type === "done") return { type: "done", message: String(m.message || "Nothing to do.").slice(0, 2000) };
   throw new Error(`unknown answer type ${m.type}`);
+}
+
+// POST /api/agent/notify — the add-on's hourly watch found new problems. We only get problem kinds and
+// counts (never names or details) and email the owner a nudge to open the add-on. Max 6 a day.
+const KINDS = { integration: "An integration stopped working", unavailable: "A batch of devices went unavailable",
+  backup: "Automatic backups stopped", disk: "The disk is nearly full", repair: "Home Assistant raised a new repair issue" };
+
+export async function notify(req, env, ctx, fetchImpl = fetch) {
+  const key = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!/^ct_[0-9a-f]{32}$/.test(key)) return json({ error: "Caretaker key required" }, 401);
+  const h = await sha256(key);
+  const sub = JSON.parse((await env.REPORTS.get(`sub:${h}`)) || "null");
+  if (!sub || sub.status !== "active") return json({ error: "This Caretaker key isn't active" }, 403);
+  let body;
+  try { body = await req.json(); } catch { return json({ error: "bad JSON" }, 400); }
+  const kinds = [...new Set((Array.isArray(body.kinds) ? body.kinds : []).filter((k) => KINDS[k]))];
+  if (!kinds.length) return json({ error: "no known problem kinds" }, 400);
+  const day = new Date().toISOString().slice(0, 10);
+  const nk = `an:${h}:${day}`;
+  const sent = Number((await env.REPORTS.get(nk)) || 0);
+  if (sent >= 6) return json({ ok: true, emailed: false, reason: "daily alert email limit" });
+  await env.REPORTS.put(nk, String(sent + 1), { expirationTtl: 60 * 60 * 48 });
+  const steps = Math.max(0, Math.min(99, Number(body.steps) || 0)), needs = Math.max(0, Math.min(99, Number(body.needs_human) || 0));
+  const plan = steps ? `Caretaker has a ${steps}-step plan ready for you to approve.` : "Caretaker looked into it.";
+  const human = needs ? ` ${needs} thing${needs === 1 ? "" : "s"} need${needs === 1 ? "s" : ""} you (it'll say what).` : "";
+  const html = `<div style="font-family:system-ui,sans-serif;line-height:1.5"><h2 style="margin:0 0 .5rem">Something went wrong at home</h2>
+<ul>${kinds.map((k) => `<li>${KINDS[k]}</li>`).join("")}</ul>
+<p>${plan}${human} Open Home Assistant → <b>Health Check</b> in the sidebar to see the details and the plan. Nothing changes until you approve it.</p>
+<p style="color:#666;font-size:13px">This email only says what kind of problem it is; the details stay in your Home Assistant.</p></div>`;
+  ctx?.waitUntil?.(event(env, "alert", { kinds, steps }));
+  try {
+    await sendEmail(env, sub.email, `Caretaker: ${KINDS[kinds[0]].toLowerCase()}${kinds.length > 1 ? ` (+${kinds.length - 1} more)` : ""}`, html, fetchImpl);
+  } catch (e) {
+    ctx?.waitUntil?.(event(env, "email_fail", {}));
+    return json({ ok: true, emailed: false });
+  }
+  return json({ ok: true, emailed: true });
 }
 
 export async function step(req, env, ctx, fetchImpl = fetch) {

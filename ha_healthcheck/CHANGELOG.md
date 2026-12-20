@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- **Problem alerts (Caretaker).** Every hour the add-on compares your setup with the last check. When
+  something newly breaks (an integration stops working on two checks in a row, 10+ entities of one
+  integration go unavailable, no automatic backup in 3 days, disk over 90%, a new repair issue) you get a
+  Home Assistant notification and the agent prepares a plan for you to approve. The email you get only
+  names the kind of problem, never your devices. Each problem alerts once per day. Option `problem_alerts`.
+
 ## 0.7.0
 
 - **Safe updating.** The agent can plan an update: for Home Assistant Core it checks Update Radar

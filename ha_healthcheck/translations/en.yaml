@@ -18,3 +18,9 @@ configuration:
     description: >-
       plan: you approve the whole plan once (default). step: you approve each step.
       auto_safe: plans made only of backups and reloads run on their own; anything else still waits for you.
+  problem_alerts:
+    name: Problem alerts (Caretaker)
+    description: >-
+      Every hour, compare with the last check. When something newly breaks (an integration stops working,
+      a batch of entities goes unavailable, backups stop, the disk fills up, a new repair appears) you get a
+      notification here and a plan to approve. The email only names the kind of problem.

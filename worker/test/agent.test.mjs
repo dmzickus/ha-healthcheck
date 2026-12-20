@@ -103,3 +103,21 @@ test("digest shows AI spend and warns about the free tier", async () => {
   d = await digest({ ...e, AI_BILLING: "on" });
   assert.ok(!d.attention.some((x) => x.includes("free tier")));
 });
+
+test("alert email: kinds only, limited per day", async () => {
+  const { notify } = await import("../src/agent.js");
+  const e = await env({ plan: "care", status: "active", email: "o@x.com" }, { RESEND_API_KEY: "r" });
+  const sent = [];
+  const f = async (u, init) => { sent.push(JSON.parse(init.body)); return new Response("{}"); };
+  const r = (b) => new Request("https://c/api/agent/notify", { method: "POST", body: JSON.stringify(b), headers: { Authorization: `Bearer ${KEY}` } });
+  let j = await (await notify(r({ kinds: ["integration", "evil<script>"], steps: 2, needs_human: 1, names: "Dylan's lamp" }), e, ctx(), f)).json();
+  assert.equal(j.emailed, true);
+  assert.equal(sent[0].to[0], "o@x.com");
+  assert.ok(sent[0].html.includes("integration stopped working") && sent[0].html.includes("2-step plan"));
+  assert.ok(!sent[0].html.includes("Dylan") && !sent[0].html.includes("script"));
+  assert.equal((await notify(r({ kinds: ["nope"] }), e, ctx(), f)).status, 400);
+  for (let i = 0; i < 6; i++) await notify(r({ kinds: ["disk"] }), e, ctx(), f);
+  j = await (await notify(r({ kinds: ["disk"] }), e, ctx(), f)).json();
+  assert.equal(j.emailed, false);
+  assert.equal(sent.length, 6);
+});

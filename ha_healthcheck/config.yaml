@@ -1,5 +1,5 @@
 name: HA Health Check
-version: "0.7.0"
+version: "0.8.0"
 slug: ha_healthcheck
 description: Health check for your setup, plus a Caretaker agent that plans fixes you approve. Preview exactly what's sent first.
 url: https://github.com/dmzickus/ha-healthcheck
@@ -31,9 +31,11 @@ options:
   caretaker_key: ""
   release_alerts: true
   agent_mode: plan
+  problem_alerts: true
 schema:
   server_url: url
   run_on_start: bool
   caretaker_key: password?
   release_alerts: bool
   agent_mode: list(plan|step|auto_safe)
+  problem_alerts: bool

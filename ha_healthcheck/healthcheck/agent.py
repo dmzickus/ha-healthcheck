@@ -65,10 +65,14 @@ def mode() -> str:
 
 # ---------- server ----------
 def _server_step(key: str, body: dict) -> dict:
+    return _post(key, "/api/agent/step", body)
+
+
+def _post(key: str, path: str, body: dict) -> dict:
     from .caretaker import VERSION
     from .send import server_url
     req = urllib.request.Request(
-        server_url() + "/api/agent/step", method="POST", data=json.dumps(body).encode(),
+        server_url() + path, method="POST", data=json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
                  "User-Agent": f"ha-healthcheck/{VERSION}", "X-Addon-Version": VERSION})
     try:
