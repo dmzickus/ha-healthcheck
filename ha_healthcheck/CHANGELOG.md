@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3
+
+- Publish `sensor.caretaker_status` at startup.
+
 ## 0.9.2
 
 - The weekly check now includes the agent's look-over: a plan is prepared (never run) and you get a notification when it has steps for you.

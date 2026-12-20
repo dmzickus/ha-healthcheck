@@ -30,6 +30,12 @@ if opts.get("run_on_start"):
 
 from healthcheck.web import serve  # noqa: E402
 
+try:   # show Caretaker's state on dashboards right away (sensor.caretaker_status)
+    from healthcheck import agent as _agent  # noqa: E402
+    _agent._publish(_agent.load().get("session"))
+except Exception as e:
+    print(f"[status] couldn't publish: {e!r}", flush=True)
+
 if os.environ.get("CARETAKER_KEY"):
     from healthcheck.caretaker import loop  # noqa: E402
     threading.Thread(target=loop, args=(os.environ["CARETAKER_KEY"],), daemon=True).start()
