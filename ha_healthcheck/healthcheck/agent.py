@@ -189,8 +189,12 @@ def investigate(key: str, trigger: str = "manual", request: str | None = None, h
             "mode": mode(), "reads": [], "plan": None, "message": None, "error": None, "tokens": {}}
     with LOCK:
         st = load()
-        if st.get("session") and st["session"].get("status") in ("investigating", "running"):
+        cur = (st.get("session") or {}).get("status")
+        if cur in ("investigating", "running"):
             raise RuntimeError("Caretaker is already working on something")
+        if cur == "awaiting_approval" and trigger != "manual":
+            # Never replace a plan the owner hasn't answered with an automatic one.
+            raise RuntimeError("a plan is waiting for the owner")
         st["session"] = sess
         save(st)
 

@@ -254,6 +254,10 @@ class AgentTest(unittest.TestCase):
         agent.save(st)
         with self.assertRaises(RuntimeError):
             agent.investigate("ct_x", ha=self.client, step=Model())
+        st["session"]["status"] = "awaiting_approval"
+        agent.save(st)
+        with self.assertRaises(RuntimeError):   # alerts don't overwrite a plan waiting for the owner
+            agent.investigate("ct_x", trigger="alert", ha=self.client, step=Model())
 
     def test_server_error_is_reported(self):
         def boom(key, body):
