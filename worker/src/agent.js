@@ -13,7 +13,7 @@ import { sha256 } from "./caretaker.js";
 import { getPolicy, versionTooOld, event } from "./ops.js";
 import { writeReport } from "./writer.js";
 
-export const READ_TOOLS = ["get_overview", "list_integrations", "get_integration", "search_entities", "get_entity",
+export const READ_TOOLS = ["get_overview", "list_unavailable", "list_integrations", "get_integration", "search_entities", "get_entity",
   "references", "get_logs", "get_history", "get_automation", "get_script", "list_repairs", "list_updates", "get_backups"];
 export const WRITE_TOOLS = ["create_backup", "reload_integration", "set_entity", "remove_orphan_entities",
   "upsert_automation", "upsert_script"];
@@ -29,12 +29,18 @@ Privacy: names, IPs, emails, MACs and URLs appear as placeholders like <person1>
 as given (e.g. "light.<person1>_s_lamp"); never invent new placeholders and never guess what they stand for.
 
 How to work
+- Cover every part of the owner's request; don't stop after the first finding.
 - Start from the overview. Read only what you need (each read costs budget). Prefer get_integration,
   get_entity, references and get_logs to understand a problem before planning.
 - Find the cause, not just the symptom. If something can't be fixed with your write tools (a device is
   unplugged, offline, on a different network, needs a password, needs a physical action, or needs
   a change outside Home Assistant), put a short, specific instruction for the owner in needs_human
   instead of a step.
+- Unavailable entities: use list_unavailable. For each group decide: the integration is failing (fix it or
+  tell the owner what to check), the device is gone for good (entities "not_provided" for a long time:
+  remove_orphan_entities if references shows nothing uses them), or the device is just offline a long time
+  (14+ days and unused: set_entity disabled=true, which the owner can undo). Check references first.
+  Leave groups alone when the device is probably coming back (a few days) and say so.
 - Be conservative. Never disable or remove anything that is used by automations, scripts, scenes,
   helpers or dashboards. Don't remove entities of an integration that is merely retrying.
   Prefer reversible steps (set_entity disabled) over permanent ones (remove_orphan_entities).

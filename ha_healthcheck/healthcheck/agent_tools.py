@@ -216,6 +216,36 @@ def t_references(ha, a):
     return _refs(ha, _ids(a.get("entity_ids")))
 
 
+def t_list_unavailable(ha, a):
+    """Unavailable entities grouped by integration, with how long each has been down."""
+    reg, st, entries = _registry(ha), _states(ha), _entries(ha)
+    want = a.get("entry_id")
+    groups = {}
+    for eid, s in st.items():
+        if s.get("state") != "unavailable":
+            continue
+        r = reg.get(eid) or {}
+        if r.get("disabled_by"):
+            continue
+        ent = r.get("config_entry_id")
+        if want and ent != want:
+            continue
+        e = entries.get(ent) or {}
+        try:
+            days = (_now() - datetime.fromisoformat(str(s.get("last_changed")).replace("Z", "+00:00"))).days
+        except Exception:
+            days = None
+        g = groups.setdefault(ent or "none", {"entry_id": ent, "integration": e.get("title") or e.get("domain") or "(integration removed)",
+                                              "integration_state": e.get("state") or "missing", "entities": []})
+        g["entities"].append({"entity_id": eid, "days_unavailable": days,
+                              "not_provided": bool((s.get("attributes") or {}).get("restored"))})
+    out = sorted(groups.values(), key=lambda g: -len(g["entities"]))
+    for g in out:
+        g["count"] = len(g["entities"])
+        g["entities"] = sorted(g["entities"], key=lambda x: -(x["days_unavailable"] or 0))[:40]
+    return out[:25]
+
+
 def t_get_logs(ha, a):
     q = str(a.get("search") or "").lower()
     out = []
@@ -459,6 +489,7 @@ READ = {
     "search_entities": (t_search_entities, "Find entities by text, domain or state.", {"query": "str?", "domain": "str?", "state": "str?", "limit": "int?"}),
     "get_entity": (t_get_entity, "One entity: state, attributes, registry, what uses it.", {"entity_id": "str"}),
     "references": (t_references, "What uses these entities (automations, scripts, scenes, helpers, dashboards).", {"entity_ids": "list"}),
+    "list_unavailable": (t_list_unavailable, "Unavailable entities grouped by integration, with days down and whether the integration still provides them.", {"entry_id": "str?"}),
     "get_logs": (t_get_logs, "Recent warnings/errors, optionally filtered by text.", {"search": "str?", "limit": "int?"}),
     "get_history": (t_get_history, "State changes of one entity over the last N hours (max 168).", {"entity_id": "str", "hours": "int?"}),
     "get_automation": (t_get_automation, "An automation's config (by its entity id).", {"entity_id": "str"}),

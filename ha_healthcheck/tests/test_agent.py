@@ -168,6 +168,14 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(s["plan"]["steps"][0]["status"], "undone")
         self.assertIn(("delete_automation", "broken_one"), self.log())
 
+    def test_list_unavailable_groups(self):
+        out = json.loads(T.run_read(self.client, "list_unavailable", {}))
+        by = {g["entry_id"]: g for g in out}
+        self.assertEqual(by["e_zha"]["integration"], "Zigbee")
+        lamp = next(x for x in by["e_zha"]["entities"] if x["entity_id"] == "light.dylan_s_lamp")
+        self.assertEqual(lamp["days_unavailable"], 20)
+        self.assertEqual(by["e_removed"]["integration_state"], "missing")
+
     def test_one_session_at_a_time(self):
         model = Model(self.plan_flow([{"tool": "create_backup", "args": {}}]))
         agent.investigate("ct_x", ha=self.client, step=model)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+
+- Agent: new `list_unavailable` read tool (dead entities grouped by integration, days down), and it now covers every part of your request.
+
 ## 0.6.0
 
 - **Caretaker agent (beta).** "Look over my setup" in the add-on: it investigates with read-only tools,
