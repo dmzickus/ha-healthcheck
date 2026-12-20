@@ -284,7 +284,7 @@ export async function generate(id, env, fetchImpl = fetch) {
     rec.report_by = out.by;
     delete rec.error;
     if (out.errors.length) console.warn(`report ${id}: written by ${out.by} after ${out.errors.join(" | ")}`);
-    await event(env, "report", { by: out.by, fallback: out.errors.length > 0 });
+    await event(env, "report", { by: out.by, usage: out.usage, cost_usd: out.cost_usd, fallback: out.errors.length > 0 });
   } catch (e) {
     console.error(`report ${id} failed: ${e.message}`);
     rec.error = "Report generation failed. We'll retry when you reload.";

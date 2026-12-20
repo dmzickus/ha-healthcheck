@@ -7,6 +7,22 @@ export const GEMINI_DEFAULT = "gemini-3.5-flash-lite";
 export const CLAUDE_DEFAULT = "claude-sonnet-5-5";
 const TIMEOUT_MS = 90_000;
 
+// List prices in USD per 1M tokens (input, output), to log what each call costs. Check these when
+// switching models; unknown models log tokens with cost null. "est" = not confirmed on a price page.
+export const PRICES = {
+  "gemini-2.5-flash-lite": [0.10, 0.40],
+  "gemini-3.1-flash-lite": [0.25, 1.50],
+  "gemini-3.5-flash-lite": [0.25, 1.50], // est: priced like 3.1 Flash-Lite
+  "claude-haiku-5-5": [0.10, 0.50],
+  "claude-sonnet-5-5": [2, 10],
+};
+
+export function costUsd(model, usage) {
+  const p = PRICES[model];
+  if (!p || !usage) return null;
+  return Math.round(((usage.in || 0) * p[0] + (usage.out || 0) * p[1]) / 1e6 * 1e6) / 1e6;
+}
+
 // The providers to try, in order. Only providers with a key are listed.
 export function plan(env) {
   const models = [...new Set([...String(env.PREFER_GEMINI_MODEL || "").split(","), env.GEMINI_MODEL || GEMINI_DEFAULT].map((m) => m.trim()).filter(Boolean))];
@@ -15,13 +31,14 @@ export function plan(env) {
   return String(env.REPORT_MODEL || "").trim().toLowerCase() === "gemini" ? [...gemini, ...claude] : [...claude, ...gemini];
 }
 
-// Returns { text, by: "provider/model", errors: [earlier failures] }. Throws if every provider fails.
+// Returns { text, by: "provider/model", usage: {in, out}, cost_usd, errors: [earlier failures] }.
+// Throws if every provider fails.
 export async function writeReport(prompt, env, fetchImpl = fetch) {
   const errors = [];
   for (const p of plan(env)) {
     try {
-      const text = p.provider === "gemini" ? await gemini(prompt, p.model, env, fetchImpl) : await claude(prompt, p.model, env, fetchImpl);
-      return { text, by: `${p.provider}/${p.model}`, errors };
+      const r = p.provider === "gemini" ? await gemini(prompt, p.model, env, fetchImpl) : await claude(prompt, p.model, env, fetchImpl);
+      return { text: r.text, by: `${p.provider}/${p.model}`, usage: r.usage, cost_usd: costUsd(p.model, r.usage), errors };
     } catch (e) {
       errors.push(`${p.provider}/${p.model}: ${String((e && e.message) || e).slice(0, 300)}`);
     }
@@ -43,7 +60,7 @@ async function claude(prompt, model, env, fetchImpl) {
   const data = await res.json();
   const text = (data.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
   if (!text.trim()) throw new Error("empty answer");
-  return text;
+  return { text, usage: data.usage ? { in: data.usage.input_tokens || 0, out: data.usage.output_tokens || 0 } : null };
 }
 
 async function gemini(prompt, model, env, fetchImpl) {
@@ -65,5 +82,6 @@ async function gemini(prompt, model, env, fetchImpl) {
     throw new Error(`empty answer (${(c && c.finishReason) || (data.promptFeedback && data.promptFeedback.blockReason) || "no candidates"})`);
   }
   if (c.finishReason && c.finishReason !== "STOP") console.warn(`gemini finished with ${c.finishReason}`);
-  return text;
+  const u = data.usageMetadata;
+  return { text, usage: u ? { in: u.promptTokenCount || 0, out: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0) } : null };
 }

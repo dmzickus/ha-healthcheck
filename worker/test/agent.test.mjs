@@ -79,3 +79,27 @@ test("parseMove handles strings with braces", () => {
 test("prompt marks read budget exhausted", () => {
   assert.ok(buildPrompt({ ...BODY, reads_left: 0 }).includes("make your plan or say done now"));
 });
+
+test("AI calls log tokens and cost", async () => {
+  const { writeReport, costUsd } = await import("../src/writer.js");
+  const f = async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "hi" }] }, finishReason: "STOP" }],
+    usageMetadata: { promptTokenCount: 80000, candidatesTokenCount: 10000 } }));
+  const out = await writeReport("x", { GEMINI_API_KEY: "g", REPORT_MODEL: "gemini", GEMINI_MODEL: "gemini-2.5-flash-lite" }, f);
+  assert.deepEqual(out.usage, { in: 80000, out: 10000 });
+  assert.equal(out.cost_usd, 0.012);
+  assert.equal(costUsd("mystery-model", { in: 1, out: 1 }), null);
+});
+
+test("digest shows AI spend and warns about the free tier", async () => {
+  const { digest, event } = await import("../src/ops.js");
+  const e = await env({ plan: "care_plus", status: "active", comp: true });
+  const store = e._store;
+  e.REPORTS.list = async ({ prefix }) => ({ keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true });
+  await event(e, "agent_step", { usage: { in: 8000, out: 1000 }, cost_usd: 0.0012 });
+  let d = await digest(e);
+  assert.ok(d.html.includes("AI: 1 calls"));
+  assert.equal(d.subs.active, 0);      // comp keys aren't revenue
+  assert.ok(d.attention.some((x) => x.includes("free tier")));
+  d = await digest({ ...e, AI_BILLING: "on" });
+  assert.ok(!d.attention.some((x) => x.includes("free tier")));
+});

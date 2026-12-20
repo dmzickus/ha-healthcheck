@@ -123,7 +123,9 @@ export async function subCounts(env) {
     const page = await env.REPORTS.list({ prefix: "sub:", cursor });
     for (const k of page.keys) {
       const m = k.metadata || JSON.parse((await env.REPORTS.get(k.name)) || "{}");
-      if (m.status === "active") {
+      if (m.status === "active" && m.comp) {
+        c.comp = (c.comp || 0) + 1;   // free owner/test keys: not revenue
+      } else if (m.status === "active") {
         c.active++;
         c[m.plan] = (c[m.plan] || 0) + 1;
         c.mrr += m.plan === "care_plus" ? 29 : 12;
@@ -148,6 +150,12 @@ export async function digest(env, now = Date.now()) {
   if (n("email_fail")) attention.push(`${n("email_fail")} emails failed to send (check Resend)`);
   if (n("report_fail")) attention.push(`${n("report_fail")} paid reports failed to write (check GEMINI_API_KEY / ANTHROPIC_API_KEY)`);
   const fellBack = evts.filter((e) => e.k === "report" && e.fallback).length;
+  // AI spend: every report and agent step logs tokens and an estimated cost.
+  const ai = evts.filter((e) => (e.k === "report" || e.k === "agent_step") && e.usage);
+  const aiCost = ai.reduce((s, e) => s + (e.cost_usd || 0), 0);
+  const aiTokens = ai.reduce((s, e) => s + (e.usage.in || 0) + (e.usage.out || 0), 0);
+  if (String(env.AI_BILLING || "").toLowerCase() !== "on")
+    attention.push("AI runs on a free tier (Google may use free-tier prompts). Turn on Gemini billing or add Anthropic credits, then set the AI_BILLING var to on");
   if (fellBack) attention.push(`${fellBack} reports needed the backup AI (the first choice failed; see Worker logs)`);
   // Release data: update-radar's Action publishes every ~12h, so >36h of silence means it's failing.
   const radar = JSON.parse((await env.REPORTS.get("radar:meta")) || "null");
@@ -160,9 +168,10 @@ export async function digest(env, now = Date.now()) {
 ${attention.length ? `<p style="color:#b00"><b>Needs you:</b><br>${attention.join("<br>")}</p>` : "<p>Nothing needs you.</p>"}
 <p><b>${subs.active}</b> active (${subs.care || 0} Caretaker, ${subs.care_plus || 0} Caretaker+) · ~$${subs.mrr}/mo · ${n("signup")} new · ${n("cancel")} canceled · ${n("checkin")} check-ins · ${n("recover")} key recoveries</p>
 <table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>Fix</th><th>Applied</th><th>Failed</th><th>Entities changed</th></tr>${fixRows}</table>
+<p>AI: ${ai.length} calls, ${Math.round(aiTokens / 1000)}k tokens, ~$${aiCost.toFixed(3)}${subs.comp ? ` · ${subs.comp} free owner key(s) not counted` : ""}</p>
 <p>Update Radar data: ${radar ? `${escHtml(radar.latest)}, published ${radarAge}h ago` : "built-in copy (not published yet)"}</p></div>`;
   const subject = `${attention.length ? "⚠ " : ""}Caretaker: ${subs.active} active, ${n("signup")} new, ${n("checkin")} check-ins`;
-  return { subject, html, attention, subs, stats, counts: { signup: n("signup"), cancel: n("cancel"), checkin: n("checkin") } };
+  return { subject, html, attention, subs, stats, ai: { calls: ai.length, tokens: aiTokens, cost_usd: aiCost }, counts: { signup: n("signup"), cancel: n("cancel"), checkin: n("checkin") } };
 }
 
 export async function scheduled(env, ctx, now = Date.now()) {

@@ -141,7 +141,7 @@ export async function step(req, env, ctx, fetchImpl = fetch) {
       const out = await writeReport(attempt ? prompt + "\n(Your last answer wasn't valid JSON of the required shape. Answer with only the JSON object.)\nYOU:" : prompt,
         { ...env, PREFER_GEMINI_MODEL: env.AGENT_MODEL || AGENT_MODELS }, fetchImpl);
       const move = cleanMove(parseMove(out.text));
-      ctx?.waitUntil?.(event(env, "agent_step", { kind: move.type, by: out.by, skipped: out.errors.map((e) => e.slice(0, 120)) }));
+      ctx?.waitUntil?.(event(env, "agent_step", { kind: move.type, by: out.by, usage: out.usage, cost_usd: out.cost_usd, plan: sub.plan, skipped: out.errors.map((e) => e.slice(0, 120)) }));
       return json(move);
     } catch (e) {
       last = e;
