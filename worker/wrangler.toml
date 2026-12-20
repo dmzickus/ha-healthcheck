@@ -12,7 +12,7 @@ id = "d12d3f96d8424c3fb1e35f29448b5141"
 REPORT_MODEL = "gemini"         # Gemini writes reports, Claude is the backup; "" = Claude first (Anthropic has no credits yet)
 GEMINI_MODEL = "gemini-3.5-flash-lite"  # same model as hvac-lead-catcher
 MODEL = "claude-sonnet-5-5"     # Claude model (backup, or first choice when REPORT_MODEL is empty)
-FREE_MODE = "0"                 # "1" = full AI reports free (needs GEMINI_API_KEY or ANTHROPIC_API_KEY secret first)
+FREE_MODE = "1"                 # "1" = full AI reports free (needs GEMINI_API_KEY or ANTHROPIC_API_KEY secret first)
 STRIPE_PAYMENT_LINK = ""        # e.g. https://buy.stripe.com/xxxx
 STRIPE_LINK_CARE = ""           # $12/mo subscription Payment Link (metadata plan=care)
 STRIPE_LINK_CARE_PLUS = ""      # $29/mo subscription Payment Link (metadata plan=care_plus)
