@@ -25,8 +25,8 @@ products* qualify, so:
 |---|---|
 | Health Check report (one-time) | Yes, with a SaaS tax code such as `txcd_10103000` (SaaS, personal use) |
 | Caretaker $12/mo | Yes, same tax code |
-| Caretaker+ $29/mo (includes a human fix) | **No.** Launch without it: leave `STRIPE_LINK_CARE_PLUS` empty and the site shows "Opening soon" |
-| Custom builds (builds@) | **No** (professional services). Quote and invoice them separately |
+| Caretaker+ $29/mo (chat + custom builds, software only since 2026-12-21) | Yes, same tax code (or an AI-as-a-service code) |
+| Hands-on help and custom projects by a person (builds@) | **No** (professional services). Quote and invoice them separately with plain Stripe |
 
 (Not tax advice: pick the tax code you're comfortable with.)
 

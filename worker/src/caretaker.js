@@ -248,8 +248,8 @@ export function weeklyEmail(env, origin, sub, a, prev, actions, tokens, all, not
     body += `<p>Nothing for me to fix this week.</p>`;
   }
   body += sub.plan === "care_plus"
-    ? `<p>Something the buttons can't fix? Your plan includes one human fix a month: reply to <a href="mailto:${builds}?subject=Caretaker%2B%20fix">${builds}</a>.</p>`
-    : `<p>Want a person to fix the rest? Caretaker+ adds one human fix a month. Custom builds: <a href="mailto:${builds}">${builds}</a>.</p>`;
+    ? `<p>Ask Caretaker anything, or have it build something, from the chat in the Health Check sidebar. Want a person to do it? Hands-on help is quoted separately: <a href="mailto:${builds}">${builds}</a>.</p>`
+    : `<p>Caretaker+ adds chat and custom builds (automations, scripts, dashboard views). Want a person to do it? Hands-on help is quoted separately: <a href="mailto:${builds}">${builds}</a>.</p>`;
   const tag = stack ? "Stack" : "HA";
   const subject = actions.length ? `${actions.length} fix${actions.length > 1 ? "es" : ""} ready · ${tag} score ${a.score}` : `Weekly ${tag} check · score ${a.score}`;
   return { subject, html: `<div style="font-family:system-ui,sans-serif;max-width:600px;line-height:1.5">${body}${footer(env, origin)}</div>` };
