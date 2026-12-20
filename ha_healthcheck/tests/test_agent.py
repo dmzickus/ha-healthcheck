@@ -58,6 +58,7 @@ class AgentTest(unittest.TestCase):
         self.client = T.HA(e["HA_URL"], e["HA_WS_URL"], e["HA_TOKEN"])
         agent.STATE_FILE = Path(tempfile.mktemp(suffix=".json"))
         mock.patch.object(c, "_supervisor_token", return_value=None).start()
+        mock.patch.object(agent, "baseline_steps", return_value=[]).start()
         self.addCleanup(mock.patch.stopall)
         self.addCleanup(self.ha.stop)
 
@@ -175,6 +176,21 @@ class AgentTest(unittest.TestCase):
         lamp = next(x for x in by["e_zha"]["entities"] if x["entity_id"] == "light.dylan_s_lamp")
         self.assertEqual(lamp["days_unavailable"], 20)
         self.assertEqual(by["e_removed"]["integration_state"], "missing")
+
+    def test_builtin_checks_fill_gaps(self):
+        # the model only says "done"; the classic checks still find the leftover orphan
+        from healthcheck import caretaker as ct
+        ct.STATE_FILE = Path(tempfile.mktemp(suffix=".json"))
+        mock.patch.stopall()
+        mock.patch.object(c, "_supervisor_token", return_value=None).start()
+        with mock.patch.dict(os.environ, self.ha.env()):
+            s = agent.investigate("ct_x", ha=self.client, step=Model({"type": "done", "message": "looks fine"}))
+        self.assertEqual(s["status"], "awaiting_approval", s)
+        step = s["plan"]["steps"][0]
+        self.assertEqual(step["tool"], "remove_orphan_entities")
+        self.assertIn("built-in checks", step["why"])
+        self.assertIn("sensor.orphan", step["preview"])
+        self.assertNotIn("light.gone_used_by_script", step["preview"])   # used -> never offered
 
     def test_one_session_at_a_time(self):
         model = Model(self.plan_flow([{"tool": "create_backup", "args": {}}]))

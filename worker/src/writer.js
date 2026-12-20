@@ -9,7 +9,7 @@ const TIMEOUT_MS = 90_000;
 
 // The providers to try, in order. Only providers with a key are listed.
 export function plan(env) {
-  const models = [...new Set([env.PREFER_GEMINI_MODEL, env.GEMINI_MODEL || GEMINI_DEFAULT].filter(Boolean))];
+  const models = [...new Set([...String(env.PREFER_GEMINI_MODEL || "").split(","), env.GEMINI_MODEL || GEMINI_DEFAULT].map((m) => m.trim()).filter(Boolean))];
   const gemini = env.GEMINI_API_KEY ? models.map((model) => ({ provider: "gemini", model })) : [];
   const claude = env.ANTHROPIC_API_KEY ? [{ provider: "anthropic", model: env.MODEL || CLAUDE_DEFAULT }] : [];
   return String(env.REPORT_MODEL || "").trim().toLowerCase() === "gemini" ? [...gemini, ...claude] : [...claude, ...gemini];

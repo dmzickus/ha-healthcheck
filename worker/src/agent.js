@@ -17,6 +17,8 @@ export const READ_TOOLS = ["get_overview", "list_unavailable", "list_integration
   "references", "get_logs", "get_history", "get_automation", "get_script", "list_repairs", "list_updates", "get_backups"];
 export const WRITE_TOOLS = ["create_backup", "reload_integration", "set_entity", "remove_orphan_entities",
   "upsert_automation", "upsert_script"];
+// Stronger models first (the agent plans multi-step work); the report model is the last fallback.
+export const AGENT_MODELS = "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash";
 export const DAILY_STEPS = { care: 150, care_plus: 400 };
 const MAX_BODY = 400_000;
 
@@ -136,9 +138,9 @@ export async function step(req, env, ctx, fetchImpl = fetch) {
     try {
       // The agent gets a stronger model when one is set (AGENT_MODEL), falling back to the report model.
       const out = await writeReport(attempt ? prompt + "\n(Your last answer wasn't valid JSON of the required shape. Answer with only the JSON object.)\nYOU:" : prompt,
-        { ...env, PREFER_GEMINI_MODEL: env.AGENT_MODEL || "gemini-3.5-flash" }, fetchImpl);
+        { ...env, PREFER_GEMINI_MODEL: env.AGENT_MODEL || AGENT_MODELS }, fetchImpl);
       const move = cleanMove(parseMove(out.text));
-      ctx?.waitUntil?.(event(env, "agent_step", { kind: move.type, by: out.by }));
+      ctx?.waitUntil?.(event(env, "agent_step", { kind: move.type, by: out.by, skipped: out.errors.map((e) => e.slice(0, 120)) }));
       return json(move);
     } catch (e) {
       last = e;

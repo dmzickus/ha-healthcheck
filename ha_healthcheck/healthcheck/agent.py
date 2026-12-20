@@ -123,6 +123,48 @@ def _prepare(ha, plan: dict, tok: Tokenizer) -> None:
             s["status"], s["result"] = "skipped", f"won't run: {why}"
 
 
+# ---------- built-in safety net ----------
+def baseline_steps() -> list[dict]:
+    """The classic Caretaker checks (orphans, long-dead entities, reference-checked). The model sometimes
+    skips these; we add whatever it didn't cover so routine cleanup is never missed."""
+    from . import caretaker as ct
+    from .collect import collect, references
+    raw = collect()
+    raw["_live"] = True
+    st = ct.load()
+    try:
+        raw["references"] = references(ct.candidates(raw, st.get("seen")))
+    except Exception:
+        traceback.print_exc()
+        return []
+    out = []
+    for a in ct.plan(raw, seen=st.get("seen") or None):
+        if a["type"] == "remove_orphans":
+            out.append({"tool": "remove_orphan_entities", "args": {"entity_ids": a["target"]["entity_ids"]}, "why": a["why"],
+                        "success": "They're gone from the entity list."})
+        elif a["type"] == "disable_dead_entities":
+            out.append({"tool": "set_entity", "args": {"entity_ids": a["target"]["entity_ids"], "disabled": True}, "why": a["why"],
+                        "success": "They're disabled (undo anytime)."})
+    return out
+
+
+def _merge_baseline(plan: dict, extra: list[dict], tok: Tokenizer) -> int:
+    covered = {e for s in plan["steps"] for e in (tok.back(s["args_tok"]).get("entity_ids") or [])}
+    added = 0
+    for b in extra:
+        ids = [e for e in b["args"]["entity_ids"] if e not in covered]
+        if not ids or len(plan["steps"]) >= MAX_STEPS:
+            continue
+        args = dict(b["args"], entity_ids=ids)
+        plan["steps"].append({"n": len(plan["steps"]) + 1, "tool": b["tool"], "args_tok": tok.out(args),
+                              "why": b["why"] + " (added by the built-in checks)", "success": b["success"],
+                              "risk": T.WRITE[b["tool"]][1], "status": "pending", "preview": None, "result": None,
+                              "undo": None})
+        covered.update(ids)
+        added += 1
+    return added
+
+
 # ---------- the loop ----------
 def _intro(trigger: str, request: str | None, overview: str) -> str:
     t = {"manual": "The owner asked for a look over their setup.",
@@ -132,7 +174,7 @@ def _intro(trigger: str, request: str | None, overview: str) -> str:
     return f"{t}{ask}\nCurrent overview:\n{overview}"
 
 
-def investigate(key: str, trigger: str = "manual", request: str | None = None, ha=None, step=None) -> dict:
+def investigate(key: str, trigger: str = "manual", request: str | None = None, ha=None, step=None, baseline=None) -> dict:
     """Run the read-only investigation until the model returns a plan (or nothing to do)."""
     ha = ha or T.HA()
     step = step or _server_step
@@ -182,22 +224,24 @@ def investigate(key: str, trigger: str = "manual", request: str | None = None, h
                 msgs.append({"role": "user", "content": json.dumps({"results": results})})
                 persist()
                 continue
-            if kind == "plan":
+            if kind in ("plan", "done"):
+                if kind == "done":
+                    resp = {"summary": resp.get("message"), "steps": [], "needs_human": []}
                 plan, problems = _validate_plan(resp, tok)
                 if problems and not plan["steps"]:
                     msgs.append({"role": "model", "content": json.dumps(resp)})
                     msgs.append({"role": "user", "content": json.dumps({"plan_rejected": problems})})
                     continue
+                try:
+                    _merge_baseline(plan, (baseline or baseline_steps)(), tok)
+                except Exception:
+                    traceback.print_exc()
                 plan["problems"] = problems
                 _prepare(ha, plan, tok)
                 sess["plan"] = plan
                 sess["status"] = "awaiting_approval" if any(s["status"] == "pending" for s in plan["steps"]) else "done"
                 if sess["status"] == "done":
                     sess["message"] = plan["summary"] or "Nothing to change."
-                persist()
-                return _public(sess, tok)
-            if kind == "done":
-                sess["status"], sess["message"] = "done", str(resp.get("message") or "Nothing to do.")[:2000]
                 persist()
                 return _public(sess, tok)
             raise RuntimeError(f"unexpected answer from server: {str(resp)[:200]}")

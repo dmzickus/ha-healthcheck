@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- Agent: the built-in checks (leftover and long-dead entities, reference-checked) are always added to the plan if the AI didn't cover them.
+
 ## 0.6.2
 
 - Agent: starts with the dead-entity breakdown so plans cover it.
