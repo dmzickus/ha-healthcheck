@@ -47,7 +47,7 @@ $('send').onclick=async()=>{ $('send').disabled=true; const r=await fetch('send'
   const a=document.createElement('a'); a.href=j.url; a.target='_blank'; a.textContent='Open your report →';
   $('result').innerHTML='<h3>Sent.</h3>'; $('result').appendChild(a); };
 async function care(){ const j=await (await fetch('caretaker')).json(); const c=$('care');
-  if(!j.enabled){c.innerHTML='<p class="note">Caretaker checks your setup every week and offers one-tap fixes ($12/mo). Subscribe at <a target="_blank" href="'+j.server+'/#pricing">'+j.server+'</a>, then paste your key in this add-on’s Configuration tab.</p>';}
+  if(!j.enabled){c.innerHTML='<p class="note">Caretaker looks over your setup, watches for new problems, and plans fixes and safe updates that you approve, with backup and undo ($12/mo; chat and custom builds with Caretaker+). Subscribe at <a target="_blank" href="'+j.server+'/#pricing">'+j.server+'</a>, then paste your key in this add-on’s Configuration tab.</p>';}
   else c.innerHTML='<p>Last check: '+(j.last_check||'never')+(j.score!=null?' · score '+j.score:'')+' <button class="alt" id="cnow">Check now</button></p>'+(j.error?'<p class="note">⚠ '+esc(j.error)+' (retrying automatically)</p>':'');
   const acts=j.actions||[]; let h=acts.length?'<h3>Proposed fixes</h3>':'<p>No fixes waiting.</p>';
   acts.forEach(a=>{h+='<div class="note" style="margin:.5rem 0"><b>'+esc(a.title)+'</b><br>'+esc(a.why)+'<br><small>risk: '+a.risk+(a.reversible?' · can undo':' · permanent')+'</small><br>'+(a.blocked?'<small>⏸ '+esc(a.blocked)+'</small>':'<button data-a="'+a.id+'">Apply</button>')+'</div>';});

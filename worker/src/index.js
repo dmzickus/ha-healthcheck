@@ -246,13 +246,17 @@ function timingSafeEqual(a, b) {
 }
 
 // ---------- report generation ----------
-const PROMPT = `You are a senior Home Assistant consultant writing a paid health report.
-Below are machine-generated findings (JSON) about the customer's installation. Write a clear Markdown report:
-1. A 2-3 sentence summary with the score (always written as N/100; the score is out of 100) and the single most important thing to do.
-2. "Fix first" (critical/high), "Worth fixing" (medium), "Housekeeping" (low): for each, what's wrong, why it matters,
-   and exact steps in the current Home Assistant UI. Group related findings.
-3. "What's in good shape": only things the data supports.
-Be specific and practical. Never invent problems that aren't in the findings. No filler.
+const PROMPT = `You are a senior Home Assistant consultant writing a health report for a busy owner.
+Below are machine-generated findings (JSON) about their installation. Write a clear Markdown report:
+1. A 2-3 sentence summary with the score (always written as N/100; the score is out of 100).
+2. "## Your top 3 fixes": the three changes that matter most, ranked by impact on a working home (broken
+   automations, failing integrations, missing backups first; cosmetic things never). For each: what's wrong
+   in one sentence, why it matters, and numbered steps in the current Home Assistant UI. If there are fewer
+   than three real problems, list fewer.
+3. "## Everything else": the remaining findings, grouped, one line each with the fix.
+4. "## In good shape": only what the data supports.
+Don't just repeat what Home Assistant's own repairs list or integration health dialog already say: explain
+the cause and the order to fix things. Never invent problems that aren't in the findings. No filler.
 
 FINDINGS:
 `;
@@ -365,35 +369,37 @@ function landing(env = {}) {
   const buy = (link, label) => link ? `<a class="btn" href="${esc(link)}">${label}</a>` : `<small>Opening soon</small>`;
   const pricing = `<h2 id="pricing">Plans</h2>
   <div class="plans">
-  <div class="plan"><h3>Health Check</h3><p class="price">One-time</p><p>Full report with step-by-step fixes.</p><small>Install the add-on and run a check.</small></div>
-  <div class="plan" id="caretaker"><h3>${PLANS.care.name}</h3><p class="price">$${PLANS.care.price}/mo</p><p>Weekly check by email. One-tap fixes: backups, stuck integrations, leftover and dead entities. Nothing changes until you approve it.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
-  <div class="plan"><h3>${PLANS.care_plus.name}</h3><p class="price">$${PLANS.care_plus.price}/mo</p><p>Everything in Caretaker, plus one human fix a month for the things buttons can't fix.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
+  <div class="plan"><h3>Health Check</h3><p class="price">Free</p><p>Score, your top 3 fixes with step-by-step instructions, and release alerts for your setup.</p><small>Install the add-on and run a check.</small></div>
+  <div class="plan" id="caretaker"><h3>${PLANS.care.name}</h3><p class="price">$${PLANS.care.price}/mo</p><p>Weekly look-over and hourly problem alerts. Plans fixes and safe updates (Update Radar, backup first, health check after) that you approve. Every change is checked and undone if it doesn't work.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
+  <div class="plan"><h3>${PLANS.care_plus.name}</h3><p class="price">$${PLANS.care_plus.price}/mo</p><p>Everything in Caretaker, plus chat: ask why something happens, or have it build automations, scripts and dashboard views, shown as a diff before anything changes.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
   </div>
-  <p><b>Custom builds</b> (new automations, dashboards, ESP32 devices): email <a href="mailto:${builds}">${builds}</a> for a quote.</p>
+  <p><b>Want a person to do it?</b> Hands-on fixes and custom builds (ESP32 devices, bigger projects) are quoted separately: email <a href="mailto:${builds}">${builds}</a>.</p>
   <p><small>${env.STRIPE_PORTAL_LINK ? `<a href="${esc(env.STRIPE_PORTAL_LINK)}">Manage subscription</a> · ` : ""}<a href="/key">Lost your key?</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></small></p>`;
   return landingBase().replace("<!--pricing-->", pricing);
 }
 
 function landingBase() {
-  return page("HA Health Check", `
-  <h1>Find what's broken in your Home Assistant.</h1>
-  <p>A read-only check that finds failing integrations, dead devices, broken automations, log spam and risky backups,
-  then explains exactly how to fix each one.</p>
-  <p><a class="btn" href="${esc(INSTALL_URL)}">Add to Home Assistant</a></p>
+  return page("Caretaker for Home Assistant", `
+  <h1>An AI caretaker for Home Assistant that asks before it touches anything.</h1>
+  <p>It looks over your setup, finds what's broken, and makes a plan. You approve it, step by step if you like.
+  It backs up first, checks every change actually worked, and undoes it if it didn't.</p>
+  <p><a class="btn" href="${esc(INSTALL_URL)}">Add to Home Assistant</a> <small>Free health check, no account needed.</small></p>
   <p><small>Or add this repository by hand under Settings › Apps › App store › ⋮ › Repositories: <code>${REPO_URL}</code></small></p>
-  <p>Updating soon? <a href="/updates">See every breaking change in the newest Home Assistant release, one sentence each</a>.
-  The add-on also tells you, right in Home Assistant, which ones hit your setup each time a release comes out.</p>
-  <h2>Your token never leaves your house</h2>
-  <ul><li>The check runs <b>inside your network</b> as an add-on. Home Assistant grants it access, so there's no token to create or paste.</li>
-  <li>You see <b>exactly what will be sent</b> before anything leaves, and secrets, IPs, emails and locations are stripped first.</li>
-  <li>The collector is <a href="https://github.com/dmzickus/ha-healthcheck">open source</a>. Read it before you run it.</li></ul>
-  <h2>How it works</h2><ol><li><a href="${esc(INSTALL_URL)}">Add the repository</a> and install the add-on.</li><li>Run the check and review the preview.</li>
-  <li>Get a free score and top issues. Unlock the full report with fixes.</li></ol>
-  <h2>Run Immich, Jellyfin or the *arr apps in Docker?</h2>
-  <p><b>Stack Check</b> does the same for your Docker host: crash-looping and unhealthy containers, failed Immich jobs and
-  missing database backups, broken Jellyfin plugins, stuck downloads, open database ports, and <b>Stack Radar</b>, which tells you
-  whether the next image update has breaking changes. API keys stay in your <code>.env</code>; Docker access goes through a
-  read-only allowlist proxy. <a href="https://github.com/dmzickus/ha-healthcheck/tree/main/stack_check">Set it up →</a></p><!--pricing-->`);
+  <h2>Why not just point an AI at it?</h2>
+  <p>You can: Home Assistant now lets AI apps change things directly, without asking first. Caretaker is the careful version:</p>
+  <ul><li><b>Nothing changes until you approve the plan</b>, and each step shows exactly what will change (a diff for automations and dashboards).</li>
+  <li><b>Backups and undo.</b> A backup before risky steps, a check after every step, automatic undo when a check fails, and an Undo button afterwards.</li>
+  <li><b>Safe updates.</b> Update Radar matches each Home Assistant release's breaking changes to <i>your</i> setup, so fixes happen before the update, not after.</li>
+  <li><b>It watches while you're away.</b> Hourly checks for integrations that stop working, devices dropping off, missed backups and full disks.</li></ul>
+  <h2>Your names and addresses stay home</h2>
+  <ul><li>Caretaker runs <b>inside your network</b> as an add-on. Home Assistant grants it access, so there's no token to create or paste.</li>
+  <li>The AI only ever sees placeholders: "<code>light.&lt;person1&gt;_s_lamp</code>", "<code>&lt;ip2&gt;</code>". The real names and IPs stay in the add-on and are swapped back in only when a step you approved runs.</li>
+  <li>The free check shows <b>exactly what will be sent</b> before anything leaves. The add-on is <a href="https://github.com/dmzickus/ha-healthcheck">open source</a>.</li></ul>
+  <p>Updating soon? <a href="/updates">Every breaking change in the newest Home Assistant release, one sentence each</a>.</p>
+  <h2>Self-host Immich or Jellyfin in Docker?</h2>
+  <p><b>Stack Check</b> is a free, open-source check for your Docker host: crash-looping containers, failed Immich jobs and
+  missing database backups, broken Jellyfin plugins, open database ports, and whether the next image update has breaking changes.
+  <a href="https://github.com/dmzickus/ha-healthcheck/tree/main/stack_check">Set it up →</a></p><!--pricing-->`);
 }
 
 function page(title, body, refresh = false, head = "") {
