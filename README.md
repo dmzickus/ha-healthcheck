@@ -1,11 +1,14 @@
-# HA Health Check
+# HA Health Check + Caretaker
 
-A read-only health check for Home Assistant. It finds failing integrations, dead devices,
-broken automations, log spam and risky backups, then explains how to fix each one.
+A free health check for Home Assistant, and **Caretaker**: an AI caretaker that asks before it touches
+anything. It looks over your setup, finds what's broken, and makes a plan you approve. It backs up
+first, checks that every change worked, and undoes it if it didn't.
 
-**Your token never leaves your house.** The collector runs inside your network, analyses
-locally, strips secrets and personal data, and shows you exactly what would be sent before
-anything leaves. See [PRIVACY.md](PRIVACY.md).
+**Your names and addresses stay home.** Everything runs inside your network as an add-on (no token to
+create). The free check shows exactly what would be sent before anything leaves. Caretaker's AI only
+ever sees placeholders like `light.<person1>_s_lamp` or `<ip2>`; the add-on keeps the real values and
+swaps them back in only when a step you approved runs. See [PRIVACY.md](PRIVACY.md) and
+[docs/agent-spec.md](docs/agent-spec.md).
 
 ## Install (add-on, recommended)
 [![Open your Home Assistant and add this repository.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_addon/?addon=991a8bc5_ha_healthcheck&repository_url=https%3A%2F%2Fgithub.com%2Fdmzickus%2Fha-healthcheck)
@@ -21,20 +24,34 @@ notification listing which breaking changes hit *your* setup and what to do, bef
 It downloads only the public release notes and matches them on your machine
 (`healthcheck/release_alerts.py`). Turn it off with the **Release alerts** option.
 
-## Caretaker ($12/mo, Caretaker+ $29/mo)
-Weekly check plus one-tap fixes, approved by email or in the sidebar. Paste the key from your
-welcome email into the add-on's Configuration tab. Fix types: backup now, reload stuck integration,
-remove entities nothing uses anymore, disable long-dead entities (undoable). Caretaker+ adds one
-human fix a month. Custom builds: builds@spotty-connection.fun.
+## Caretaker ($12/mo) and Caretaker+ ($29/mo)
+Paste the key from your welcome email into the add-on's Configuration tab, then use the
+**Caretaker agent** panel in the sidebar.
 
-How it stays safe: targets never leave the add-on, the server can only approve fix IDs the add-on
-proposed, every fix is re-checked right before it runs, removals skip anything referenced by an
-automation, script, scene, helper or dashboard (or whose integration is logging errors), and
-"dead" is measured by Caretaker's own first-seen time because restarts reset `last_changed`.
+- **Look over my setup**: it investigates with read-only tools, then proposes a plan. Each step shows
+  why, its risk, and exactly what changes (a diff for automations, scripts and dashboard views).
+- **Approve the plan**, or one step at a time, or **Stop**. Option `agent_mode`: `plan` (default),
+  `step`, `auto_safe` (plans made only of backups and reloads run on their own).
+- **Safety**: a backup before medium-risk steps; each step is re-checked right before it runs and
+  verified after; a failed check undoes that step and stops the plan; Undo button afterwards. It
+  refuses to disable or remove anything an automation, script, scene, helper or dashboard uses.
+- **Safe updating**: "Is it safe to update?" runs Update Radar against your setup, fixes fix-first
+  items before the update, installs with a backup, and compares health afterwards.
+- **Problem alerts** (hourly, option `problem_alerts`): an integration stops working, a batch of devices
+  goes unavailable, backups stop, the disk fills, a new repair appears. You get a notification and a
+  plan; the email only names the kind of problem.
+- **Caretaker+** adds **chat**: ask why something happens, or have it build automations, scripts and
+  dashboard views for you to approve.
+
+Hands-on help and custom builds by a person are quoted separately: builds@spotty-connection.fun.
+
+The tools the agent can use are listed in `ha_healthcheck/healthcheck/agent_tools.py`; anything else
+(shell, files, uninstalling, users, network) doesn't exist for it. The server only proxies the model
+and can narrow the tool list or pause the agent, never widen it.
 
 Running it hands-off (kill switch, breaker, digest, setup): see [DEPLOY.md](DEPLOY.md). Tests: [TESTING.md](TESTING.md).
 
-## Stack Check (Docker, Immich, Jellyfin, *arr)
+## Stack Check (Docker: Immich, Jellyfin and friends)
 The same idea for a self-hosted Docker stack: see [stack_check/](stack_check/README.md).
 
 ## Standalone (Container / Core installs)
@@ -52,7 +69,8 @@ Add `--send` to upload after reviewing. Delete the token afterwards (Profile > S
 - `ha_healthcheck/healthcheck/radar_facts.py` + `radar_checks.py`: Update Radar facts and local YAML/dashboard checks (`radar_checks.py` is vendored from `dmzickus/update-radar`, edit there and copy)
 - `worker/src/radar.js`: "Safe to update?" section on every report (free, code-only). Port of update-radar's matching + verdict rules; reads the release bundle from KV (published by update-radar's Action, see `publish.js`), falling back to `RADAR_BUNDLE_URL` or the built-in copy. Keep in sync with update-radar (same payload must give identical verdicts) and with `ha_healthcheck/healthcheck/radar_verdicts.py` (tested).
 - `tests/` fixtures (`fixture-radar.json` + `radar-config/` exercise the Update Radar section). Run `OUT_DIR=/tmp/o python3 -m healthcheck.main --fixture ../tests/fixture.json` in `ha_healthcheck/`, and `npm test` in `worker/`
-- `ha_healthcheck/healthcheck/caretaker.py` Caretaker planner, executor, weekly loop; `worker/src/caretaker.js` subscriptions, check-ins, approval emails
+- `ha_healthcheck/healthcheck/agent.py`, `agent_tools.py`, `tokenize.py`, `watch.py`: the Caretaker agent loop, its toolbox, reversible scrubbing, hourly problem watch; `worker/src/agent.js` the model proxy (`/api/agent/step`, `/api/agent/notify`)
+- `ha_healthcheck/healthcheck/caretaker.py` classic Caretaker planner (now the agent's built-in checks), executor, weekly loop; `worker/src/caretaker.js` subscriptions, check-ins, approval emails
 - `ha_healthcheck/healthcheck/release_alerts.py` + `radar_verdicts.py`: free release alerts; `radar_verdicts.py` is a Python copy of `worker/src/radar.js` (a parity test runs both on ~400 inputs)
 - `worker/src/publish.js`: `POST /api/radar/bundle`, where update-radar's Action publishes release data (GitHub OIDC, no shared secret)
 

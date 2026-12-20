@@ -171,6 +171,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "run":
                 from .collect import collect
                 STATE["payload"] = build(collect())
+                from .status import publish_score
+                an = STATE["payload"]["analysis"]
+                publish_score(an.get("score"), len(an.get("findings") or []))
                 self._json({"payload": STATE["payload"], "analysis": STATE["payload"]["analysis"], "server": server_url()})
             elif path == "send":
                 if not STATE["payload"]:

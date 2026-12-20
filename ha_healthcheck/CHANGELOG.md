@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+- Two sensors for dashboards: `sensor.caretaker_status` (idle, looking, waiting_for_you, working, done,
+  failed, chatting; with pending steps, things for you to do, and the plan summary) and
+  `sensor.health_check_score`. The Caretaker card (HACS) shows them.
+- In-app documentation (Documentation tab).
+
 ## 0.9.0
 
 - **Chat (Caretaker+).** Ask Caretaker anything about your setup ("why do my lights turn on at 3am?") or

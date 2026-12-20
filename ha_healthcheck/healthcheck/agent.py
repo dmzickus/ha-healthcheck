@@ -51,11 +51,29 @@ def load() -> dict:
 
 
 def save(st: dict):
+    _publish(st.get("session"))
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     st["history"] = st.get("history", [])[-30:]
     tmp = STATE_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(st, indent=1, default=str))
     tmp.replace(STATE_FILE)
+
+
+_last_pub = {"key": None}
+
+
+def _publish(sess):
+    """Mirror the session into sensor.caretaker_status (only when what it shows changes)."""
+    if str(STATE_FILE) != "/data/agent.json":   # tests use a temp state file and have no HA to publish to
+        return
+    s = sess or {}
+    plan = s.get("plan") or {}
+    key = (s.get("id"), s.get("status"), tuple(x.get("status") for x in plan.get("steps", [])))
+    if key == _last_pub["key"]:
+        return
+    _last_pub["key"] = key
+    from .status import publish_agent
+    publish_agent(_public(sess) if sess else None)
 
 
 def mode() -> str:

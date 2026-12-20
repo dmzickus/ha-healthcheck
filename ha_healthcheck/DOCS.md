@@ -1,0 +1,47 @@
+# HA Health Check + Caretaker
+
+## Free health check
+
+Open **Health Check** in the sidebar and press **Run check**. You'll see your score and exactly what
+would be sent before anything leaves your network. **Send** gets your report with your top fixes;
+**Free offline report** never sends anything.
+
+**Release alerts** (on by default): when a Home Assistant release comes out, you get one
+notification listing which breaking changes affect *your* setup. Only public release notes are
+downloaded; the matching happens here.
+
+## Caretaker (subscription)
+
+Paste your key into **Configuration → caretaker_key** and restart the app. Then use the
+**Caretaker agent** panel:
+
+- **Look over my setup** or type what's wrong ("my Roomba is offline"). It investigates read-only,
+  then shows a plan. Each step says why, its risk, and exactly what changes.
+- **Approve plan**, **Approve next step only**, or **Stop**. Nothing changes before you approve.
+- **Is it safe to update?** checks pending updates against Update Radar, plans fixes first, and
+  installs with a backup.
+- **Undo** appears on steps that can be reversed.
+- **Caretaker+**: type a question or ask for a build (automation, script, dashboard view) and press
+  **Send** to chat.
+
+### Options
+
+| Option | What it does |
+|---|---|
+| `caretaker_key` | Your key from the welcome email. |
+| `agent_mode` | `plan` (approve the whole plan, default), `step` (approve each step), `auto_safe` (plans made only of backups and reloads run on their own). |
+| `problem_alerts` | Hourly check for new problems: you get a notification and a plan to approve. |
+| `release_alerts` | Notification about breaking changes before you update. |
+
+### Privacy
+
+The AI only sees placeholders for people's names, IPs, emails, MACs and URLs (`<person1>`, `<ip2>`).
+The table that maps them back never leaves this app. Secrets are dropped. Alert emails only name the
+kind of problem.
+
+### Safety
+
+A backup is made before medium-risk steps (updates make their own). Every step is re-checked right
+before it runs and verified afterwards; if the check fails it's undone where possible and the plan
+stops. Caretaker won't disable or remove anything an automation, script, scene, helper or dashboard
+uses, never updates itself, and has no shell or file access.

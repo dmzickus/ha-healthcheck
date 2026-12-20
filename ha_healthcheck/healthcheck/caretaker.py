@@ -25,7 +25,7 @@ from pathlib import Path
 from .payload import build
 from .redact import scrub
 
-VERSION = "0.9.0"       # keep in sync with config.yaml (tested)
+VERSION = "0.9.1"       # keep in sync with config.yaml (tested)
 DEAD_DAYS = 14          # unavailable this long before we offer to disable
 MAX_PER_ACTION = 25     # blast radius per fix
 MAX_REMOTE_PER_DAY = 5  # fixes applied from email approvals per 24h
@@ -362,6 +362,9 @@ def run_check(key: str | None, raw: dict | None = None) -> dict:
         # Keep the previous check_id until a new check-in succeeds: approvals from the last email
         # still need polling, and action ids are stable, so they still match the new plan.
         st.update(last_check=now, actions=acts, score=payload["analysis"]["score"])
+        if raw.get("_live"):
+            from .status import publish_score
+            publish_score(payload["analysis"]["score"], len(payload["analysis"].get("findings") or []))
         save(st)  # local plan first: the sidebar works even if the server is down
         if key:
             try:
