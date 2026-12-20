@@ -245,7 +245,7 @@ function timingSafeEqual(a, b) {
 // ---------- report generation ----------
 const PROMPT = `You are a senior Home Assistant consultant writing a paid health report.
 Below are machine-generated findings (JSON) about the customer's installation. Write a clear Markdown report:
-1. A 2-3 sentence summary with the score and the single most important thing to do.
+1. A 2-3 sentence summary with the score (always written as N/100; the score is out of 100) and the single most important thing to do.
 2. "Fix first" (critical/high), "Worth fixing" (medium), "Housekeeping" (low): for each, what's wrong, why it matters,
    and exact steps in the current Home Assistant UI. Group related findings.
 3. "What's in good shape": only things the data supports.
@@ -257,7 +257,7 @@ FINDINGS:
 const STACK_PROMPT = `You are a senior self-hosting consultant writing a paid health report for someone's Docker host
 (Immich, Jellyfin, the *arr apps and friends). Below are machine-generated findings and "Stack Radar" release facts (JSON).
 Write a clear Markdown report:
-1. A 2-3 sentence summary with the score and the single most important thing to do.
+1. A 2-3 sentence summary with the score (always written as N/100; the score is out of 100) and the single most important thing to do.
 2. "Fix first" (critical/high), "Worth fixing" (medium), "Housekeeping" (low): what's wrong, why it matters, and exact steps
    (docker compose snippets or the app's current UI path). Group related findings.
 3. "Updating safely": for each app in Stack Radar that's behind, say whether to pull now or what to read first, using only the notes given.
@@ -277,7 +277,8 @@ export async function generate(id, env, fetchImpl = fetch) {
     : PROMPT + JSON.stringify(rec.analysis);
   try {
     const out = await writeReport(prompt, env, fetchImpl);   // Gemini or Claude, each the other's backup
-    rec.report = out.text;
+    // Models sometimes invent a denominator ("45/105"); the score is always out of 100.
+    rec.report = out.text.replace(new RegExp(`\\b${Math.round(rec.analysis.score)}\\s*/\\s*\\d{2,3}\\b`, "g"), `${Math.round(rec.analysis.score)}/100`);
     rec.report_by = out.by;
     delete rec.error;
     if (out.errors.length) console.warn(`report ${id}: written by ${out.by} after ${out.errors.join(" | ")}`);

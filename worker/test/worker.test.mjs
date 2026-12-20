@@ -100,3 +100,15 @@ test("update_radar section is kept, bounded, and junk dropped", async () => {
   const rec = JSON.parse(e._store.get(`r:${id}`));
   assert.equal(rec.update_radar.facts.install_type, "os");
 });
+
+test("report always shows the score out of 100", async () => {
+  const e = env(), c = ctx();
+  const { id } = await (await worker.fetch(post("/api/submit", JSON.stringify(payload)), e, c)).json();
+  const rec = JSON.parse(e._store.get(`r:${id}`));
+  rec.paid = true;
+  e._store.set(`r:${id}`, JSON.stringify(rec));
+  const s = Math.round(rec.analysis.score);
+  const fake = async () => new Response(JSON.stringify({ content: [{ type: "text", text: `You scored ${s}/105 today.` }] }));
+  await generate(id, e, fake);
+  assert.ok(JSON.parse(e._store.get(`r:${id}`)).report.includes(`${s}/100`));
+});

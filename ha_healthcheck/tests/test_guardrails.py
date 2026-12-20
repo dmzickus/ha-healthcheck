@@ -135,3 +135,19 @@ class DailyCap(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PeopleNames(unittest.TestCase):
+    def test_household_names_never_leave(self):
+        from healthcheck import redact
+        redact.people_from_states([
+            {"entity_id": "person.dzickus", "attributes": {"friendly_name": "Dylan"}},
+            {"entity_id": "person.cole", "attributes": {"friendly_name": "Cole"}},
+        ])
+        out = redact.scrub(["Cole’s TV", "binary_sensor.dylan_s_echo", "humidifier.coles_fan",
+                            "device from dzickus", "Dylan's Provence", "Coleman lantern"])
+        joined = " ".join(out).lower()
+        for name in ("dylan", "dzickus", "cole’s", "coles", "cole_"):
+            self.assertNotIn(name, joined)
+        self.assertIn("coleman", joined)  # only whole names, not words that start with one
+        redact.people_from_states([])

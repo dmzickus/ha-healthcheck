@@ -3,12 +3,13 @@ from datetime import datetime, timezone
 
 from .analyze import analyze
 from .radar_facts import section as radar_section
-from .redact import scrub
+from .redact import people_from_states, scrub
 
 SCHEMA = 1
 
 
 def build(raw: dict) -> dict:
+    people_from_states(raw.get("states"))
     analysis = analyze(scrub(raw))
     # Belt and braces: scrub the findings text again in case a message slipped through.
     analysis = scrub(analysis)

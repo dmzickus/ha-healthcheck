@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Privacy: household names (from your Home Assistant people) are replaced with `<person>` in everything sent, including entity IDs like `light.dylan_s_lamp`. Before this, names inside entity and device names could be sent.
+
 ## 0.5.1
 
 - Fix: the add-on page's buttons and the Caretaker section did nothing (a quote in the Caretaker text broke the page's script). Added a test that checks the page's script parses.
