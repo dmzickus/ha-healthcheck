@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- **Caretaker agent (beta).** "Look over my setup" in the add-on: it investigates with read-only tools,
+  then proposes a plan (each step with why, risk, an exact preview or diff, and how it will check it worked).
+  Nothing changes until you approve the plan, or one step at a time. It backs up before medium-risk steps,
+  re-checks each step right before running it, verifies after, and undoes a step whose check fails.
+  Undo button for reversible steps. Option `agent_mode`: `plan` (default), `step`, or `auto_safe`
+  (plans of only backups/reloads run on their own).
+- Privacy: the agent's AI runs on our server but only sees placeholders like `<person1>` or `<ip2>`;
+  the real values stay in this add-on and are swapped back in only when a step you approved runs.
+
 ## 0.5.2
 
 - Privacy: household names (from your Home Assistant people) are replaced with `<person>` in everything sent, including entity IDs like `light.dylan_s_lamp`. Before this, names inside entity and device names could be sent.

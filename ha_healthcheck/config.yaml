@@ -1,7 +1,7 @@
 name: HA Health Check
-version: "0.5.2"
+version: "0.6.0"
 slug: ha_healthcheck
-description: Health check for your setup, plus Caretaker weekly fixes you approve. Preview exactly what's sent first.
+description: Health check for your setup, plus a Caretaker agent that plans fixes you approve. Preview exactly what's sent first.
 url: https://github.com/dmzickus/ha-healthcheck
 arch:
   - aarch64
@@ -10,7 +10,8 @@ init: false
 startup: application
 boot: auto
 # Core API via the Supervisor proxy; no user token needed. The health check only reads.
-# Caretaker writes only for actions you approve (backup, reload, remove orphans, disable dead entities).
+# Caretaker writes only for steps you approve (backup, reload, entity settings, orphan cleanup,
+# automations/scripts shown as a diff), each re-checked, verified, and undone if the check fails.
 # Release alerts write one notification per new HA release (matched on this machine, nothing sent).
 homeassistant_api: true
 # Update Radar: list installed apps + OS type (read only), and read YAML/dashboards
@@ -29,8 +30,10 @@ options:
   run_on_start: false
   caretaker_key: ""
   release_alerts: true
+  agent_mode: plan
 schema:
   server_url: url
   run_on_start: bool
   caretaker_key: password?
   release_alerts: bool
+  agent_mode: list(plan|step|auto_safe)

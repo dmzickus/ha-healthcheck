@@ -1,6 +1,7 @@
 """Ingress web UI for the add-on: run -> preview exactly what's sent -> send or download."""
 import json
 import os
+import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -30,6 +31,8 @@ pre{background:#f5f5f7;padding:1rem;border-radius:8px;max-height:420px;overflow:
   <button class="alt" onclick="location.href='basic'">Free offline report</button>
 </div>
 <div id="result"></div>
+<h2>Caretaker agent</h2>
+<div id="agent"><p>Loading…</p></div>
 <h2>Caretaker</h2>
 <div id="care"><p>Loading…</p></div>
 <script>
@@ -55,7 +58,64 @@ async function care(){ const j=await (await fetch('caretaker')).json(); const c=
   const n=$('cnow'); if(n) n.onclick=async()=>{n.disabled=true;n.textContent='Checking…';await fetch('care-check',{method:'POST'});care();}; }
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 care();
+
+const RISK={none:"#1a7f37",low:"#9a6700",medium:"#bc4c00",high:"#cf222e"};
+const ICON={pending:"○",running:"◐",done:"✓",failed:"✗",undone:"↺",skipped:"–",cancelled:"–"};
+let agentTimer=null;
+async function agentView(){ const j=await (await fetch("agent")).json(); const c=$("agent"); clearTimeout(agentTimer);
+  if(!j.enabled){c.innerHTML="<p class='note'>The agent looks over your whole setup, works out what is wrong, and proposes a plan you approve before anything changes. It comes with Caretaker.</p>";return;}
+  const s=j.session; let h="";
+  const idle=!s||["done","failed","stopped"].includes(s.status);
+  if(idle){ h+="<p><input id='areq' placeholder='What should it look at? (optional, e.g. my Roomba is offline)' style='width:100%;padding:.5rem;border-radius:8px;border:1px solid #ccc'></p><button id='astart'>Look over my setup</button> <small>Mode: "+esc(j.mode)+"</small>"; }
+  if(s){
+    h+="<div class='note' style='margin-top:1rem'><b>"+esc({investigating:"Investigating…",awaiting_approval:"Waiting for your approval",running:"Working…",done:"Finished",failed:"Stopped: something went wrong",stopped:"Stopped"}[s.status]||s.status)+"</b>";
+    if(s.request) h+="<br><small>You asked: "+esc(s.request)+"</small>";
+    if(s.status==="investigating") h+="<br><small>"+(s.reads||[]).length+" things checked so far</small>";
+    if(s.error) h+="<br>⚠ "+esc(s.error);
+    if(s.message) h+="<p>"+esc(s.message)+"</p>";
+    h+="</div>";
+    const p=s.plan;
+    if(p){
+      if(p.summary) h+="<p>"+esc(p.summary)+"</p>";
+      if((p.needs_human||[]).length){h+="<h3>Needs you</h3><ul>";p.needs_human.forEach(x=>h+="<li>"+esc(x)+"</li>");h+="</ul>";}
+      if(p.steps.length){h+="<h3>Plan</h3>";
+        p.steps.forEach(x=>{h+="<div class='note' style='margin:.5rem 0;background:#f5f5f7'><b>"+(ICON[x.status]||"")+" "+x.n+". "+esc(x.tool.replace(/_/g," "))+"</b> <small style='color:"+(RISK[x.risk]||"#333")+"'>risk: "+x.risk+"</small>";
+          if(x.why) h+="<br>"+esc(x.why);
+          if(x.preview) h+="<pre style='max-height:220px'>"+esc(x.preview)+"</pre>";
+          if(x.success) h+="<small>Done when: "+esc(x.success)+"</small><br>";
+          if(x.result) h+="<small>"+esc(x.result)+"</small>";
+          if(x.status==="done"&&x.undo) h+=" <button class='alt' data-undo='"+x.n+"'>Undo</button>";
+          h+="</div>";});}
+      if(s.status==="awaiting_approval"){
+        const risky=p.steps.some(x=>x.status==="pending"&&["medium","high"].includes(x.risk));
+        if(risky) h+="<p><small>A backup is made before any medium-risk step. Each step is checked right after it runs; if the check fails it is undone and the plan stops.</small></p>";
+        if(j.mode!=="step") h+="<button id='aplan'>Approve plan</button>";
+        h+="<button class='alt' id='anext'>Approve next step only</button><button class='alt' id='astop'>Stop</button>";}
+    }
+  }
+  c.innerHTML=h;
+  const on=(id,f)=>{const b=$(id); if(b) b.onclick=f;};
+  on("astart",async()=>{$("astart").disabled=true; await fetch("agent-start",{method:"POST",body:JSON.stringify({request:$("areq").value})}); agentView();});
+  on("aplan",async()=>{$("aplan").disabled=true; await fetch("agent-approve",{method:"POST",body:JSON.stringify({which:"plan"})}); agentView();});
+  on("anext",async()=>{$("anext").disabled=true; await fetch("agent-approve",{method:"POST",body:JSON.stringify({which:"next"})}); agentView();});
+  on("astop",async()=>{await fetch("agent-stop",{method:"POST"}); agentView();});
+  c.querySelectorAll("[data-undo]").forEach(b=>b.onclick=async()=>{b.disabled=true; await fetch("agent-undo",{method:"POST",body:JSON.stringify({n:+b.dataset.undo})}); agentView();});
+  if(s&&["investigating","running"].includes(s.status)) agentTimer=setTimeout(agentView,2500);
+}
+agentView();
 </script></body></html>"""
+
+
+def _agent_run(key, request):
+    from . import agent
+    try:
+        s = agent.investigate(key, "manual", request)
+        steps = [x for x in ((s or {}).get("plan") or {}).get("steps", []) if x["status"] == "pending"]
+        # auto_safe: plans made only of risk-"none" steps (backups, reloads) run without asking
+        if agent.mode() == "auto_safe" and steps and all(x["risk"] == "none" for x in steps):
+            agent.approve("plan")
+    except Exception:
+        traceback.print_exc()
 
 
 def care_key() -> str:
@@ -85,6 +145,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"enabled": bool(care_key()), "server": server_url(), "last_check": st.get("last_check"),
                         "score": st.get("score"), "error": st.get("last_error"), "log": st["log"], "version": ct.VERSION,
                         "actions": [{**ct.public(a), "blocked": ct.blocked(a, st.get("policy"))} for a in st["actions"]]})
+        elif path == "agent":
+            from . import agent
+            self._json({"enabled": bool(care_key()), "mode": agent.mode(), "session": agent.current()})
         elif path == "basic" and STATE["payload"]:
             self._send(200, basic_report(STATE["payload"]).encode(), "text/markdown; charset=utf-8")
         else:
@@ -122,6 +185,25 @@ class Handler(BaseHTTPRequestHandler):
                         entry["undone"] = True
                         ct.save(st)
                 self._json({"ok": True})
+            elif path == "agent-start":
+                from . import agent
+                if not care_key():
+                    return self._json({"error": "Caretaker key needed"}, 403)
+                req = str(self._body().get("request") or "").strip()[:500] or None
+                threading.Thread(target=_agent_run, args=(care_key(), req), daemon=True).start()
+                self._json({"ok": True})
+            elif path == "agent-approve":
+                from . import agent
+                which = self._body().get("which", "plan")
+                if agent.mode() == "step" and which == "plan":
+                    which = "next"
+                self._json({"session": agent.approve("next" if which == "next" else "plan")})
+            elif path == "agent-stop":
+                from . import agent
+                self._json({"session": agent.stop()})
+            elif path == "agent-undo":
+                from . import agent
+                self._json({"session": agent.undo_step(int(self._body()["n"]))})
             else:
                 self._json({"error": "not found"}, 404)
         except Exception as e:  # surface errors in the UI instead of a blank page

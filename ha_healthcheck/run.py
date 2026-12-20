@@ -11,6 +11,7 @@ if p.exists():
     opts = json.loads(p.read_text())
     os.environ.setdefault("SERVER_URL", opts.get("server_url", ""))
     os.environ.setdefault("CARETAKER_KEY", opts.get("caretaker_key") or "")
+    os.environ.setdefault("AGENT_MODE", opts.get("agent_mode") or "plan")
 
 if opts.get("run_on_start"):
     # Self-test: proves the add-on's API access works. Prints a summary to the log; sends nothing.

@@ -13,3 +13,8 @@ configuration:
     description: >-
       When a new Home Assistant release comes out, show a notification listing which of its breaking
       changes affect this setup. Matched on this device; only the public release notes are downloaded.
+  agent_mode:
+    name: Caretaker agent approvals
+    description: >-
+      plan: you approve the whole plan once (default). step: you approve each step.
+      auto_safe: plans made only of backups and reloads run on their own; anything else still waits for you.

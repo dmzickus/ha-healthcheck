@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import copy
 import json
+import re
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -120,8 +121,14 @@ class FakeHA:
                 e = msg.get("entity_id")
                 for r in s["registry"]:
                     if r["entity_id"] == e:
-                        r["disabled_by"] = msg.get("disabled_by")
-                        s["log"].append(("disable" if msg.get("disabled_by") else "enable", e))
+                        for f in ("disabled_by", "hidden_by", "name", "area_id"):
+                            if f in msg:
+                                r[f] = msg[f]
+                        if "disabled_by" in msg:
+                            s["log"].append(("disable" if msg.get("disabled_by") else "enable", e))
+                        for f in ("hidden_by", "name", "area_id"):
+                            if f in msg:
+                                s["log"].append((f, e, msg[f]))
                         return True, {"entity_entry": r}
                 return False, {"code": "not_found", "message": "Entity not found"}
             if t == "backup/generate_with_automatic_settings":
@@ -177,6 +184,28 @@ class FakeHA:
                 if self.path == "/api/states":
                     with ha.lock:
                         return self._json([{"entity_id": e, "attributes": {}, **copy.deepcopy(v)} for e, v in ha.s["states"].items()])
+                if self.path.startswith("/api/history/period/"):
+                    return self._json([[{"state": "unavailable", "last_changed": ago(1)}]])
+                for kind in ("automation", "script"):
+                    pre = f"/api/config/{kind}/config/"
+                    if self.path.startswith(pre):
+                        cfg = ha.s.setdefault(kind + "_configs", {}).get(self.path[len(pre):])
+                        return self._json(cfg) if cfg is not None else self._json({"message": "Resource not found"}, 404)
+                self._json({"message": "not found"}, 404)
+
+            def do_DELETE(self):
+                if not self._auth():
+                    return
+                for kind in ("automation", "script"):
+                    pre = f"/api/config/{kind}/config/"
+                    if self.path.startswith(pre):
+                        key = self.path[len(pre):]
+                        with ha.lock:
+                            ha.s.setdefault(kind + "_configs", {}).pop(key, None)
+                            ha.s["states"] = {e: v for e, v in ha.s["states"].items()
+                                              if (v.get("attributes") or {}).get("id") != key}
+                            ha.s["log"].append(("delete_" + kind, key))
+                        return self._json({"result": "ok"})
                 self._json({"message": "not found"}, 404)
 
             def do_POST(self):
@@ -200,9 +229,22 @@ class FakeHA:
                     with ha.lock:
                         for e in ha.s["entries"]:
                             if e["entry_id"] == eid:
+                                if e.get("reload_to"):
+                                    e["state"] = e["reload_to"]
                                 ha.s["log"].append(("reload", eid))
                                 return self._json({"require_restart": False})
                     return self._json({"message": "Invalid entry specified"}, 404)
+                for kind in ("automation", "script"):
+                    pre = f"/api/config/{kind}/config/"
+                    if p.startswith(pre):
+                        key, cfg = p[len(pre):], json.loads(raw or b"{}")
+                        with ha.lock:
+                            ha.s.setdefault(kind + "_configs", {})[key] = cfg
+                            if kind == "automation" and not ha.s.get("break_automations"):
+                                slug = re.sub(r"[^a-z0-9]+", "_", str(cfg.get("alias") or key).lower()).strip("_")
+                                ha.s["states"][f"automation.{slug}"] = {"state": "on", "attributes": {"id": key}, "last_changed": ago(0)}
+                            ha.s["log"].append(("save_" + kind, key))
+                        return self._json({"result": "ok"})
                 self._json({"message": "not found"}, 404)
 
             def log_message(self, *a):

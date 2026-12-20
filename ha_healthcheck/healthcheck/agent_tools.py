@@ -1,0 +1,501 @@
+"""The Caretaker agent's toolbox.
+
+Read tools run right away and only look. Write tools only run as steps of a plan the owner
+approved, and each one has: a precheck (is it still needed and safe?), a preview (what exactly
+changes, shown to the owner), run, verify (did it work?), and undo where possible.
+
+There is no shell, no file access, no uninstalling, no users/auth/network changes. The model can
+only pick from this list; anything else is refused.
+"""
+import asyncio
+import difflib
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+import yaml
+
+MAX_ENTITIES = 25          # blast radius of one step
+RESULT_CHARS = 6000        # per tool result sent to the model
+ID_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+OBJ_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+
+
+class HA:
+    """Thin client. Tests pass a fake; the add-on uses the Supervisor proxy."""
+
+    def __init__(self, base=None, ws_url=None, token=None):
+        if base is None:
+            from .collect import connection
+            base, ws_url, token = connection()
+        self.base, self.ws_url, self.token = base.rstrip("/"), ws_url, token
+
+    def _req(self, method, path, body=None):
+        req = urllib.request.Request(
+            self.base + path, method=method, data=None if body is None else json.dumps(body).encode(),
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                txt = r.read().decode()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise RuntimeError(f"HA {method} {path.split('?')[0]} -> {e.code}") from None
+        try:
+            return json.loads(txt) if txt else None
+        except json.JSONDecodeError:
+            return txt
+
+    def get(self, path):
+        return self._req("GET", path)
+
+    def post(self, path, body=None):
+        return self._req("POST", path, body or {})
+
+    def delete(self, path):
+        return self._req("DELETE", path)
+
+    def ws(self, cmd):
+        from .collect import _ws_one
+        return asyncio.run(_ws_one(self.ws_url, self.token, cmd))
+
+    def ws_many(self, cmds):
+        from .collect import _ws_many
+        return asyncio.run(_ws_many(self.ws_url, self.token, cmds))
+
+
+# ---------------- helpers ----------------
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _clip(obj) -> str:
+    s = json.dumps(obj, default=str, ensure_ascii=False)
+    return s if len(s) <= RESULT_CHARS else s[:RESULT_CHARS] + f"… [cut, {len(s)} chars total]"
+
+
+def _states(ha):
+    return {s["entity_id"]: s for s in ha.get("/api/states") or [] if isinstance(s, dict) and "entity_id" in s}
+
+
+def _registry(ha):
+    return {r["entity_id"]: r for r in ha.ws({"type": "config/entity_registry/list"}) or [] if isinstance(r, dict)}
+
+
+def _entries(ha):
+    return {e["entry_id"]: e for e in ha.ws({"type": "config_entries/get"}) or [] if isinstance(e, dict)}
+
+
+def _refs(ha, entity_ids):
+    """What uses each entity: automations, scripts, scenes, helpers, dashboards."""
+    if not entity_ids:
+        return {}
+    res = ha.ws_many([{"type": "search/related", "item_type": "entity", "item_id": e} for e in entity_ids]
+                     + [{"type": "lovelace/dashboards/list"}])
+    refs = {}
+    for e, r in zip(entity_ids, res):
+        used = [k for k in ("automation", "script", "scene", "group") if (r or {}).get(k)]
+        if (r or {}).get("entity"):
+            used.append("helper")
+        if used:
+            refs[e] = used
+    dashes = [None] + [d.get("url_path") for d in (res[-1] or [])]
+    configs = ha.ws_many([{"type": "lovelace/config", **({"url_path": u} if u else {})} for u in dashes])
+    blob = json.dumps([c for c in configs if c])
+    for e in entity_ids:
+        if re.search(r"(?<![\w.])" + re.escape(e) + r"(?!\w)", blob):
+            refs.setdefault(e, []).append("dashboard")
+    return refs
+
+
+def _ids(v, name="entity_ids"):
+    if not isinstance(v, list) or not v or not all(isinstance(x, str) and ID_RE.match(x) for x in v):
+        raise ValueError(f"{name} must be a non-empty list of entity ids")
+    if len(v) > MAX_ENTITIES:
+        raise ValueError(f"at most {MAX_ENTITIES} entities per step")
+    return list(dict.fromkeys(v))
+
+
+def _eid(v):
+    if not isinstance(v, str) or not ID_RE.match(v):
+        raise ValueError("entity_id must look like domain.object_id")
+    return v
+
+
+def _yaml(obj) -> str:
+    return yaml.safe_dump(obj, sort_keys=False, allow_unicode=True) if obj is not None else ""
+
+
+def _diff(old, new, name) -> str:
+    d = difflib.unified_diff(_yaml(old).splitlines(), _yaml(new).splitlines(), f"{name} (now)", f"{name} (after)", lineterm="")
+    return "\n".join(d) or "(no change)"
+
+
+def _wait(fn, seconds=30, every=2):
+    end = time.time() + seconds
+    while True:
+        got = fn()
+        if got or time.time() >= end:
+            return got
+        time.sleep(every)
+
+
+# ---------------- read tools ----------------
+def t_overview(ha, a):
+    from .analyze import analyze
+    raw = {"config": ha.get("/api/config"), "states": list(_states(ha).values())}
+    raw.update(dict(zip(["config_entries", "entity_registry", "repairs", "system_log", "backup_info"],
+                        ha.ws_many([{"type": "config_entries/get"}, {"type": "config/entity_registry/list"},
+                                    {"type": "repairs/list_issues"}, {"type": "system_log/list"}, {"type": "backup/info"}]))))
+    an = analyze(raw)
+    return {"version": an.get("version"), "score": an.get("score"), "entities": an.get("entity_count"),
+            "unavailable": an.get("unavailable_count"), "integrations": an.get("integration_count"),
+            "findings": [{k: f.get(k) for k in ("severity", "title", "detail")} for f in an.get("findings", [])[:30]]}
+
+
+def t_list_integrations(ha, a):
+    want = a.get("state")
+    out = []
+    for e in _entries(ha).values():
+        if want and e.get("state") != want:
+            continue
+        out.append({k: e.get(k) for k in ("entry_id", "domain", "title", "state", "reason", "disabled_by")})
+    return out[:150]
+
+
+def t_get_integration(ha, a):
+    eid = a.get("entry_id")
+    e = _entries(ha).get(eid)
+    if not e:
+        return {"error": "no such integration"}
+    st = _states(ha)
+    ents = [r for r in _registry(ha).values() if r.get("config_entry_id") == eid]
+    return {"entry": {k: e.get(k) for k in ("entry_id", "domain", "title", "state", "reason", "disabled_by", "source")},
+            "entities": [{"entity_id": r["entity_id"], "state": (st.get(r["entity_id"]) or {}).get("state", "not provided"),
+                          "disabled_by": r.get("disabled_by")} for r in ents][:80],
+            "entity_count": len(ents)}
+
+
+def t_search_entities(ha, a):
+    q = str(a.get("query") or "").lower()
+    dom, want = a.get("domain"), a.get("state")
+    reg = _registry(ha)
+    out = []
+    for eid, s in sorted(_states(ha).items()):
+        name = str((s.get("attributes") or {}).get("friendly_name") or "")
+        if q and q not in eid.lower() and q not in name.lower():
+            continue
+        if dom and not eid.startswith(dom + "."):
+            continue
+        if want and s.get("state") != want:
+            continue
+        r = reg.get(eid) or {}
+        out.append({"entity_id": eid, "name": name, "state": s.get("state"), "platform": r.get("platform"),
+                    "entry_id": r.get("config_entry_id")})
+        if len(out) >= int(a.get("limit") or 40):
+            break
+    return out
+
+
+def t_get_entity(ha, a):
+    eid = _eid(a.get("entity_id"))
+    s = _states(ha).get(eid)
+    r = _registry(ha).get(eid)
+    if not s and not r:
+        return {"error": "no such entity"}
+    attrs = {k: v for k, v in ((s or {}).get("attributes") or {}).items() if k not in ("entity_picture",)}
+    reg = {k: (r or {}).get(k) for k in ("platform", "config_entry_id", "device_id", "disabled_by", "hidden_by", "name", "area_id")} if r else None
+    return {"entity_id": eid, "state": (s or {}).get("state", "not provided"), "last_changed": (s or {}).get("last_changed"),
+            "attributes": attrs, "registry": reg, "used_by": _refs(ha, [eid]).get(eid, [])}
+
+
+def t_references(ha, a):
+    return _refs(ha, _ids(a.get("entity_ids")))
+
+
+def t_get_logs(ha, a):
+    q = str(a.get("search") or "").lower()
+    out = []
+    for x in ha.ws({"type": "system_log/list"}) or []:
+        text = " ".join(x.get("message") or []) if isinstance(x.get("message"), list) else str(x.get("message") or "")
+        if q and q not in (text + " " + str(x.get("name"))).lower():
+            continue
+        out.append({"level": x.get("level"), "logger": x.get("name"), "count": x.get("count"), "message": text[:400]})
+    return out[: int(a.get("limit") or 25)]
+
+
+def t_get_history(ha, a):
+    eid = _eid(a.get("entity_id"))
+    hours = max(1, min(int(a.get("hours") or 24), 168))
+    start = (_now() - timedelta(hours=hours)).isoformat()
+    rows = ha.get(f"/api/history/period/{start}?filter_entity_id={eid}&minimal_response&no_attributes") or [[]]
+    rows = rows[0] if rows and isinstance(rows[0], list) else []
+    changes = [{"state": r.get("state"), "at": r.get("last_changed")} for r in rows]
+    return {"entity_id": eid, "hours": hours, "changes": len(changes), "recent": changes[-25:]}
+
+
+def t_get_automation(ha, a):
+    eid = _eid(a.get("entity_id"))
+    s = _states(ha).get(eid) or {}
+    aid = (s.get("attributes") or {}).get("id")
+    if not aid:
+        return {"error": "no editable config (YAML-only or unknown automation)"}
+    return {"entity_id": eid, "id": aid, "state": s.get("state"), "config": ha.get(f"/api/config/automation/config/{aid}")}
+
+
+def t_get_script(ha, a):
+    oid = str(a.get("object_id") or "").removeprefix("script.")
+    if not OBJ_RE.match(oid):
+        return {"error": "object_id must be the part after script."}
+    return {"object_id": oid, "config": ha.get(f"/api/config/script/config/{oid}")}
+
+
+def t_list_repairs(ha, a):
+    return [{k: x.get(k) for k in ("domain", "issue_id", "severity", "breaks_in_ha_version", "translation_key")}
+            for x in (ha.ws({"type": "repairs/list_issues"}) or {}).get("issues", [])][:50]
+
+
+def t_list_updates(ha, a):
+    return [{"entity_id": e, "title": (s.get("attributes") or {}).get("title"),
+             "installed": (s.get("attributes") or {}).get("installed_version"),
+             "latest": (s.get("attributes") or {}).get("latest_version")}
+            for e, s in _states(ha).items() if e.startswith("update.") and s.get("state") == "on"]
+
+
+def t_get_backups(ha, a):
+    b = ha.ws({"type": "backup/info"}) or {}
+    return {"last_completed_automatic_backup": b.get("last_completed_automatic_backup"),
+            "backups": [{k: x.get(k) for k in ("date", "name", "size")} for x in (b.get("backups") or [])][-5:]}
+
+
+# ---------------- write tools ----------------
+# Each: check(ha, args) -> (ok, reason, snapshot); preview(args, snap) -> str;
+#       run(ha, args, snap) -> undo record or None; verify(ha, args, snap) -> (ok, detail)
+
+def _w_backup():
+    def check(ha, a):
+        return True, "", None
+
+    def run(ha, a, snap):
+        ha.ws({"type": "backup/generate_with_automatic_settings"})
+        return None
+
+    def verify(ha, a, snap):
+        return True, "backup started"
+    return check, (lambda a, s: "Make a backup now with your automatic-backup settings."), run, verify
+
+
+def _w_reload():
+    def check(ha, a):
+        e = _entries(ha).get(a.get("entry_id"))
+        if not e:
+            return False, "integration not found", None
+        return True, "", {"title": e.get("title"), "state": e.get("state")}
+
+    def run(ha, a, snap):
+        ha.post(f"/api/config/config_entries/entry/{a['entry_id']}/reload")
+        return None
+
+    def verify(ha, a, snap):
+        e = _wait(lambda: (lambda x: x if x and x.get("state") == "loaded" else None)(_entries(ha).get(a["entry_id"])), 30)
+        return (True, "loaded") if e else (False, f"still {(_entries(ha).get(a['entry_id']) or {}).get('state')}")
+    return check, (lambda a, s: f"Reload {s['title']} (now {s['state']}). Nothing is deleted."), run, verify
+
+
+_ENTITY_FIELDS = {"disabled": "disabled_by", "hidden": "hidden_by", "name": "name", "area_id": "area_id"}
+
+
+def _w_set_entity():
+    def check(ha, a):
+        ids = _ids(a.get("entity_ids"))
+        changes = {k: a[k] for k in _ENTITY_FIELDS if k in a}
+        if not changes:
+            return False, "nothing to change", None
+        if "name" in changes and len(ids) > 1:
+            return False, "rename one entity at a time", None
+        reg = _registry(ha)
+        missing = [e for e in ids if e not in reg]
+        if missing:
+            return False, f"not in the registry: {', '.join(missing)}", None
+        if changes.get("disabled"):
+            used = _refs(ha, ids)
+            if used:
+                return False, "still used: " + "; ".join(f"{e} by {', '.join(u)}" for e, u in used.items()), None
+        return True, "", {e: {f: reg[e].get(f) for f in _ENTITY_FIELDS.values()} for e in ids}
+
+    def _payload(a):
+        p = {}
+        if "disabled" in a:
+            p["disabled_by"] = "user" if a["disabled"] else None
+        if "hidden" in a:
+            p["hidden_by"] = "user" if a["hidden"] else None
+        if "name" in a:
+            p["name"] = a["name"] or None
+        if "area_id" in a:
+            p["area_id"] = a["area_id"] or None
+        return p
+
+    def preview(a, snap):
+        p = _payload(a)
+        what = ", ".join(f"{k.replace('_by', '')} → {v if v is not None else 'cleared'}" for k, v in p.items())
+        return f"Change {len(snap)} entit{'y' if len(snap) == 1 else 'ies'} ({what}): " + ", ".join(snap)
+
+    def run(ha, a, snap):
+        p = _payload(a)
+        done = []
+        for e in snap:
+            ha.ws({"type": "config/entity_registry/update", "entity_id": e, **p})
+            done.append(e)
+        return {"tool": "set_entity", "before": {e: snap[e] for e in done}}
+
+    def verify(ha, a, snap):
+        reg, p = _registry(ha), _payload(a)
+        bad = [e for e in snap if any((reg.get(e) or {}).get(k) != v for k, v in p.items())]
+        return (not bad, "applied" if not bad else f"not applied to {', '.join(bad)}")
+    return check, preview, run, verify
+
+
+def _w_remove_orphans():
+    def check(ha, a):
+        ids = _ids(a.get("entity_ids"))
+        reg, st, entries = _registry(ha), _states(ha), _entries(ha)
+        bad = []
+        for e in ids:
+            r, s = reg.get(e), st.get(e) or {}
+            orphan = r and (r.get("config_entry_id") not in entries or (s.get("attributes") or {}).get("restored") or e not in st)
+            loading = r and (entries.get(r.get("config_entry_id")) or {}).get("state") in ("setup_retry", "setup_in_progress", "not_loaded")
+            if not orphan or loading:
+                bad.append(e)
+        if bad:
+            return False, "not orphans (their integration still provides them or is still starting): " + ", ".join(bad), None
+        used = _refs(ha, ids)
+        if used:
+            return False, "still used: " + "; ".join(f"{e} by {', '.join(u)}" for e, u in used.items()), None
+        return True, "", {e: reg[e].get("config_entry_id") for e in ids}
+
+    def run(ha, a, snap):
+        for e in snap:
+            ha.ws({"type": "config/entity_registry/remove", "entity_id": e})
+        return None
+
+    def verify(ha, a, snap):
+        reg = _registry(ha)
+        left = [e for e in snap if e in reg]
+        return (not left, "removed" if not left else f"still there: {', '.join(left)}")
+    return check, (lambda a, s: f"Remove {len(s)} leftover entities nothing uses (permanent): " + ", ".join(s)), run, verify
+
+
+def _w_upsert(kind):
+    # kind: "automation" | "script"
+    def _key(a):
+        if kind == "automation":
+            k = str(a.get("id") or "")
+            if not re.fullmatch(r"[\w-]{1,64}", k):
+                raise ValueError("automation id must be letters, digits, - or _")
+        else:
+            k = str(a.get("object_id") or "").removeprefix("script.")
+            if not OBJ_RE.match(k):
+                raise ValueError("object_id must be lowercase letters, digits or _")
+        return k
+
+    def check(ha, a):
+        k = _key(a)
+        cfg = a.get("config")
+        if not isinstance(cfg, dict) or not cfg:
+            return False, "config must be a mapping", None
+        need = ("triggers", "trigger") if kind == "automation" else ("sequence",)
+        if not any(x in cfg for x in need):
+            return False, f"config needs {' or '.join(need)}", None
+        old = ha.get(f"/api/config/{kind}/config/{k}")
+        return True, "", {"key": k, "old": old if isinstance(old, dict) else None}
+
+    def preview(a, snap):
+        verb = "Edit" if snap["old"] else "Create"
+        return f"{verb} {kind} {snap['key']}:\n" + _diff(snap["old"], a["config"], f"{kind}/{snap['key']}")
+
+    def run(ha, a, snap):
+        res = ha.post(f"/api/config/{kind}/config/{snap['key']}", a["config"])
+        if isinstance(res, dict) and res.get("result") not in (None, "ok"):
+            raise RuntimeError(str(res)[:200])
+        return {"tool": f"upsert_{kind}", "key": snap["key"], "old": snap["old"]}
+
+    def verify(ha, a, snap):
+        now = ha.get(f"/api/config/{kind}/config/{snap['key']}")
+        if not isinstance(now, dict):
+            return False, "config not saved"
+        if kind == "automation":
+            ent = _wait(lambda: next((e for e, s in _states(ha).items() if e.startswith("automation.")
+                                      and (s.get("attributes") or {}).get("id") == snap["key"]
+                                      and s.get("state") != "unavailable"), None), 15)
+            return (bool(ent), f"{ent} is {_states(ha)[ent]['state']}" if ent else "automation didn't load")
+        return True, "saved"
+    return check, preview, run, verify
+
+
+def undo(ha, rec):
+    """Put back what a step changed. Raises if it can't."""
+    t = rec.get("tool")
+    if t == "set_entity":
+        for e, before in rec["before"].items():
+            ha.ws({"type": "config/entity_registry/update", "entity_id": e, **before})
+    elif t in ("upsert_automation", "upsert_script"):
+        kind = t.split("_", 1)[1]
+        if rec.get("old"):
+            ha.post(f"/api/config/{kind}/config/{rec['key']}", rec["old"])
+        else:
+            ha.delete(f"/api/config/{kind}/config/{rec['key']}")
+    else:
+        raise ValueError("this step can't be undone")
+
+
+# ---------------- registry ----------------
+READ = {
+    "get_overview": (t_overview, "Health summary: score, counts, top findings.", {}),
+    "list_integrations": (t_list_integrations, "Integrations (config entries); filter by state e.g. setup_retry.", {"state": "str?"}),
+    "get_integration": (t_get_integration, "One integration and its entities.", {"entry_id": "str"}),
+    "search_entities": (t_search_entities, "Find entities by text, domain or state.", {"query": "str?", "domain": "str?", "state": "str?", "limit": "int?"}),
+    "get_entity": (t_get_entity, "One entity: state, attributes, registry, what uses it.", {"entity_id": "str"}),
+    "references": (t_references, "What uses these entities (automations, scripts, scenes, helpers, dashboards).", {"entity_ids": "list"}),
+    "get_logs": (t_get_logs, "Recent warnings/errors, optionally filtered by text.", {"search": "str?", "limit": "int?"}),
+    "get_history": (t_get_history, "State changes of one entity over the last N hours (max 168).", {"entity_id": "str", "hours": "int?"}),
+    "get_automation": (t_get_automation, "An automation's config (by its entity id).", {"entity_id": "str"}),
+    "get_script": (t_get_script, "A script's config.", {"object_id": "str"}),
+    "list_repairs": (t_list_repairs, "Open repair issues.", {}),
+    "list_updates": (t_list_updates, "Pending updates.", {}),
+    "get_backups": (t_get_backups, "Latest backups.", {}),
+}
+
+WRITE = {
+    "create_backup": (_w_backup(), "none", "Make a backup with the owner's automatic-backup settings.", {}),
+    "reload_integration": (_w_reload(), "none", "Reload an integration (retries setup; deletes nothing).", {"entry_id": "str"}),
+    "set_entity": (_w_set_entity(), "low", "Disable/enable, hide/unhide, rename or move entities. Refuses to disable anything in use.",
+                   {"entity_ids": "list", "disabled": "bool?", "hidden": "bool?", "name": "str?", "area_id": "str?"}),
+    "remove_orphan_entities": (_w_remove_orphans(), "low", "Delete leftover entities whose integration no longer provides them and nothing uses. Permanent.",
+                               {"entity_ids": "list"}),
+    "upsert_automation": (_w_upsert("automation"), "medium", "Create or replace an automation (UI-editable, by id). Owner sees a diff.",
+                          {"id": "str", "config": "dict"}),
+    "upsert_script": (_w_upsert("script"), "medium", "Create or replace a script (by object_id). Owner sees a diff.",
+                      {"object_id": "str", "config": "dict"}),
+}
+
+UNDOABLE = {"set_entity", "upsert_automation", "upsert_script"}
+RISK_ORDER = {"none": 0, "low": 1, "medium": 2, "high": 3}
+
+
+def catalogue() -> dict:
+    """What the server's prompt is allowed to offer the model (names + args only)."""
+    return {"read": {k: {"about": v[1], "args": v[2]} for k, v in READ.items()},
+            "write": {k: {"about": v[2], "risk": v[1], "args": v[3]} for k, v in WRITE.items()}}
+
+
+def run_read(ha, name, args) -> str:
+    fn = READ[name][0]
+    try:
+        return _clip(fn(ha, args if isinstance(args, dict) else {}))
+    except ValueError as e:
+        return _clip({"error": str(e)})
+    except Exception as e:  # a failing read shouldn't end the investigation
+        return _clip({"error": f"{type(e).__name__}: {str(e)[:200]}"})

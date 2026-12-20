@@ -14,6 +14,7 @@ import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
 import { scheduled as opsScheduled, event } from "./ops.js";
 import { publishBundle, validateBundle, vcmp } from "./publish.js";
 import { writeReport } from "./writer.js";
+import { step as agentStep } from "./agent.js";
 
 import { verdicts, renderRadar, updatesPage } from "./radar.js";
 // Built-in copy of update-radar's site/radar-bundle.json (release-note data only); KV or URL copies win.
@@ -31,6 +32,7 @@ export default {
     const url = new URL(req.url);
     try {
       if (req.method === "GET" && url.pathname === "/") return html(landing(env));
+      if (req.method === "POST" && url.pathname === "/api/agent/step") return await agentStep(req, env, ctx);
       const care = await caretakerRoute(req, env, ctx, url);
       if (care) return care;
       if (req.method === "POST" && url.pathname === "/api/submit") return await submit(req, env, ctx, url);
