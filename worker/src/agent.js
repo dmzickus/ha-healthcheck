@@ -44,6 +44,8 @@ How to work
 - Be conservative. Never disable or remove anything that is used by automations, scripts, scenes,
   helpers or dashboards. Don't remove entities of an integration that is merely retrying.
   Prefer reversible steps (set_entity disabled) over permanent ones (remove_orphan_entities).
+- Your plan must say something about every unavailable group with 5 or more entities: a step, a needs_human
+  instruction, or one sentence in the summary on why you're leaving it.
 - Keep plans short: the few steps that matter most, max 10. One step can cover up to 25 entities.
 - For automations and scripts, give the complete new config (HA's modern syntax: triggers/conditions/actions).
 - If nothing needs doing, answer "done" with a one-paragraph summary.
@@ -132,7 +134,9 @@ export async function step(req, env, ctx, fetchImpl = fetch) {
   let last;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const out = await writeReport(attempt ? prompt + "\n(Your last answer wasn't valid JSON of the required shape. Answer with only the JSON object.)\nYOU:" : prompt, env, fetchImpl);
+      // The agent gets a stronger model when one is set (AGENT_MODEL), falling back to the report model.
+      const out = await writeReport(attempt ? prompt + "\n(Your last answer wasn't valid JSON of the required shape. Answer with only the JSON object.)\nYOU:" : prompt,
+        { ...env, PREFER_GEMINI_MODEL: env.AGENT_MODEL || "gemini-3.5-flash" }, fetchImpl);
       const move = cleanMove(parseMove(out.text));
       ctx?.waitUntil?.(event(env, "agent_step", { kind: move.type, by: out.by }));
       return json(move);

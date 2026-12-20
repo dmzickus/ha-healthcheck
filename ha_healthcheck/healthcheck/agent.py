@@ -156,7 +156,7 @@ def investigate(key: str, trigger: str = "manual", request: str | None = None, h
             save(st)
 
     try:
-        overview = T.run_read(ha, "get_overview", {})
+        overview = T.run_read(ha, "get_overview", {}) + "\nUnavailable entities by integration:\n" + T.run_read(ha, "list_unavailable", {})
         msgs = [{"role": "user", "content": tok.text(_intro(trigger, request and tok.text(request), overview))}]
         reads = 0
         for _ in range(MAX_ROUNDS):

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- Agent: starts with the dead-entity breakdown so plans cover it.
+
 ## 0.6.1
 
 - Agent: new `list_unavailable` read tool (dead entities grouped by integration, days down), and it now covers every part of your request.
