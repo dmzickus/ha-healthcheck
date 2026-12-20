@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+
+- **Safe updating.** The agent can plan an update: for Home Assistant Core it checks Update Radar
+  against your setup first (fix-first items become steps before the update, and the update is refused
+  while any remain unless you say otherwise), installs with a backup, waits for HA to come back, and
+  compares health with before. If integrations stop loading it tells you which, and how to restore the
+  backup it made. Ask it "is it safe to update?" in the agent box.
+- It never updates itself (update this app from the Apps page).
+
 ## 0.6.4
 
 - Agent: longer wait for the server (slow AI answers no longer fail the run).

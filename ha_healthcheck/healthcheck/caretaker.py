@@ -25,7 +25,7 @@ from pathlib import Path
 from .payload import build
 from .redact import scrub
 
-VERSION = "0.6.4"       # keep in sync with config.yaml (tested)
+VERSION = "0.7.0"       # keep in sync with config.yaml (tested)
 DEAD_DAYS = 14          # unavailable this long before we offer to disable
 MAX_PER_ACTION = 25     # blast radius per fix
 MAX_REMOTE_PER_DAY = 5  # fixes applied from email approvals per 24h

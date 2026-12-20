@@ -192,6 +192,60 @@ class AgentTest(unittest.TestCase):
         self.assertIn("sensor.orphan", step["preview"])
         self.assertNotIn("light.gone_used_by_script", step["preview"])   # used -> never offered
 
+    def _updates(self):
+        self.ha.s["states"]["update.home_assistant_core_update"] = {"state": "on", "last_changed": ago(1), "attributes": {
+            "title": "Home Assistant Core", "installed_version": "2026.11.3", "latest_version": "2026.12.2", "release_summary": "December release"}}
+        self.ha.s["states"]["update.mosquitto_update"] = {"state": "on", "last_changed": ago(1), "attributes": {
+            "title": "Mosquitto broker", "installed_version": "6.4", "latest_version": "6.5"}}
+        self.ha.s["states"]["update.ha_healthcheck_update"] = {"state": "on", "last_changed": ago(1), "attributes": {
+            "title": "HA Health Check", "installed_version": "0.6.4", "latest_version": "0.7.0"}}
+        self.ha.s["entries"][0]["state"] = "loaded"
+
+    def _bundle(self, fix_first=False):
+        ch = {"title": "MQTT publish needs retain flag", "summary": "x", "domains": ["mqtt" if fix_first else "nope_domain"], "affects": None}
+        return {"latest": "2026.12.2", "versions": {"2026.12.2": {"changes": [ch]}}}
+
+    def test_safe_update_happy_path(self):
+        self._updates()
+        model = Model(self.plan_flow([{"tool": "install_update", "args": {"entity_id": "update.home_assistant_core_update"}}]))
+        with mock.patch("healthcheck.release_alerts.fetch_bundle", return_value=self._bundle()):
+            s = agent.investigate("ct_x", request="update HA", ha=self.client, step=model)
+        st = s["plan"]["steps"][0]
+        self.assertEqual(st["status"], "pending", st)
+        self.assertIn("2026.11.3 to 2026.12.2", st["preview"])
+        self.assertIn("Update Radar: 1 breaking changes, 0 need fixing first", st["preview"])
+        with mock.patch.object(T, "_wait", lambda fn, seconds=30, every=2: fn()):
+            agent.approve("plan", ha=self.client, wait=True)
+        s = agent.current()
+        self.assertEqual(s["plan"]["steps"][0]["status"], "done", s["plan"]["steps"][0])
+        self.assertIn(("install", "update.home_assistant_core_update", True), self.log())   # backup requested
+        self.assertNotEqual(self.log()[0][0], "backup")   # no extra agent backup: the update makes its own
+
+    def test_update_refused_when_radar_flags_and_never_self(self):
+        self._updates()
+        self.ha.s["entries"].append({"entry_id": "e_mqtt", "domain": "mqtt", "title": "MQTT", "state": "loaded"})
+        model = Model(self.plan_flow([{"tool": "install_update", "args": {"entity_id": "update.home_assistant_core_update"}},
+                                      {"tool": "install_update", "args": {"entity_id": "update.ha_healthcheck_update"}}]))
+        with mock.patch("healthcheck.release_alerts.fetch_bundle", return_value=self._bundle(fix_first=True)):
+            s = agent.investigate("ct_x", ha=self.client, step=model)
+        a, b = s["plan"]["steps"]
+        self.assertEqual(a["status"], "skipped")
+        self.assertIn("fix them first", a["result"])
+        self.assertEqual(b["status"], "skipped")
+        self.assertIn("doesn't update itself", b["result"])
+
+    def test_update_that_breaks_integrations_fails_with_rollback_advice(self):
+        self._updates()
+        self.ha.s["break_on_update"] = ["e_zha"]
+        model = Model(self.plan_flow([{"tool": "install_update", "args": {"entity_id": "update.mosquitto_update"}}]))
+        agent.investigate("ct_x", ha=self.client, step=model)
+        with mock.patch.object(T, "_wait", lambda fn, seconds=30, every=2: fn()):
+            agent.approve("plan", ha=self.client, wait=True)
+        st = agent.current()["plan"]["steps"][0]
+        self.assertEqual(st["status"], "failed")
+        self.assertIn("stopped loading", st["result"])
+        self.assertIn("restore the backup", st["result"])
+
     def test_one_session_at_a_time(self):
         model = Model(self.plan_flow([{"tool": "create_backup", "args": {}}]))
         agent.investigate("ct_x", ha=self.client, step=model)

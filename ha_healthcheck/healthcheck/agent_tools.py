@@ -301,6 +301,48 @@ def t_get_backups(ha, a):
             "backups": [{k: x.get(k) for k in ("date", "name", "size")} for x in (b.get("backups") or [])][-5:]}
 
 
+SELF_SLUGS = ("ha_healthcheck",)
+
+
+def _radar(ha, target_version=None, bundle_fn=None, from_version=None):
+    """Update Radar verdicts for a Core update, matched on this machine (nothing about the setup is sent)."""
+    from . import radar_facts
+    from .radar_verdicts import verdicts, vkey
+    from .release_alerts import fetch_bundle
+    bundle = (bundle_fn or fetch_bundle)()
+    if not bundle:
+        return None
+    raw = {"config": ha.get("/api/config"), "states": list(_states(ha).values())}
+    raw.update(dict(zip(["config_entries", "entity_registry"],
+                        ha.ws_many([{"type": "config_entries/get"}, {"type": "config/entity_registry/list"}]))))
+    sec = radar_facts.section(raw)
+    if from_version and isinstance(sec.get("facts"), dict):
+        sec["facts"]["ha_version"] = from_version
+    if target_version:
+        bundle = {**bundle, "versions": {k: v for k, v in bundle["versions"].items() if vkey(k) <= vkey(target_version)}}
+    return verdicts(sec, bundle)
+
+
+def t_get_update_radar(ha, a):
+    r = _radar(ha, a.get("version"))
+    if not r:
+        return {"error": "no release data available right now"}
+    by = lambda k: [{"version": x["version"], "title": x["title"], "why": x["why"],  # noqa: E731
+                     "where": [f"{f.get('file')}:{f.get('line')}" for f in x["findings"][:3]]} for x in r["rows"] if x["verdict"] == k]
+    return {"from": r["from"], "to": r["to"], "breaking_changes": r["total"], "fix_first": by("action"), "take_a_look": by("check"),
+            "cosmetic": len(by("cosmetic")), "not_affected": len(by("clear"))}
+
+
+def _health(ha):
+    """Snapshot to compare before/after an update."""
+    entries = _entries(ha)
+    st = _states(ha)
+    return {"loaded": sorted(e for e, x in entries.items() if x.get("state") == "loaded"),
+            "titles": {e: x.get("title") or x.get("domain") for e, x in entries.items()},
+            "unavailable": sum(1 for s in st.values() if s.get("state") == "unavailable"),
+            "automations_on": sum(1 for e, s in st.items() if e.startswith("automation.") and s.get("state") == "on")}
+
+
 # ---------------- write tools ----------------
 # Each: check(ha, args) -> (ok, reason, snapshot); preview(args, snap) -> str;
 #       run(ha, args, snap) -> undo record or None; verify(ha, args, snap) -> (ok, detail)
@@ -465,6 +507,94 @@ def _w_upsert(kind):
     return check, preview, run, verify
 
 
+def _w_install_update():
+    """Install one pending update with a backup, then compare health. Core updates must pass Update Radar."""
+    def check(ha, a):
+        eid = _eid(a.get("entity_id"))
+        if not eid.startswith("update."):
+            return False, "not an update entity", None
+        s = _states(ha).get(eid)
+        if not s:
+            return False, "no such update", None
+        at = s.get("attributes") or {}
+        if s.get("state") != "on":
+            return False, f"already up to date ({at.get('installed_version')})", None
+        if any(x in eid for x in SELF_SLUGS):
+            return False, "Caretaker doesn't update itself; update this app from the Apps page", None
+        if at.get("in_progress"):
+            return False, "an install is already running", None
+        snap = {"title": at.get("title") or eid, "from": at.get("installed_version"), "to": at.get("latest_version"),
+                "core": eid == "update.home_assistant_core_update", "radar": None, "before": _health(ha),
+                "summary": str(at.get("release_summary") or "")[:300]}
+        if snap["core"]:
+            try:
+                r = _radar(ha, snap["to"], from_version=snap["from"])
+            except Exception as e:
+                r, snap["radar_error"] = None, str(e)[:120]
+            if r:
+                snap["radar"] = {"fix_first": [x["title"] for x in r["rows"] if x["verdict"] == "action"],
+                                 "take_a_look": [x["title"] for x in r["rows"] if x["verdict"] == "check"],
+                                 "total": r["total"]}
+                if snap["radar"]["fix_first"] and not a.get("accept_flagged"):
+                    return False, ("Update Radar says these break your setup; fix them first: "
+                                   + "; ".join(snap["radar"]["fix_first"][:5])), None
+        return True, "", snap
+
+    def preview(a, s):
+        lines = [f"Update {s['title']} from {s['from']} to {s['to']}. A backup is made first (it's how you roll back)."]
+        if s["summary"]:
+            lines.append(f"Release notes: {s['summary']}")
+        if s["core"]:
+            r = s["radar"]
+            if not r:
+                lines.append("Update Radar: no release data right now, so breaking changes weren't checked.")
+            else:
+                lines.append(f"Update Radar: {r['total']} breaking changes, {len(r['fix_first'])} need fixing first, "
+                             f"{len(r['take_a_look'])} worth a look.")
+                for x in r["take_a_look"][:5]:
+                    lines.append(f"  - take a look: {x}")
+                for x in r["fix_first"][:5]:
+                    lines.append(f"  - flagged (you chose to go ahead): {x}")
+            lines.append("Home Assistant restarts during the update (a few minutes).")
+        lines.append(f"Afterwards it compares health with now: {len(s['before']['loaded'])} integrations loaded, "
+                     f"{s['before']['unavailable']} entities unavailable.")
+        return "\n".join(lines)
+
+    def run(ha, a, s):
+        try:
+            ha.post("/api/services/update/install", {"entity_id": a["entity_id"], "backup": True})
+        except Exception as e:
+            # A Core update restarts HA mid-request; a dropped connection here means it started.
+            if not s["core"]:
+                raise
+            print(f"[agent] update request ended early ({e}); assuming the restart began", flush=True)
+        return None
+
+    def verify(ha, a, s):
+        def installed():
+            try:
+                at = (_states(ha).get(a["entity_id"]) or {}).get("attributes") or {}
+                return at.get("installed_version") == s["to"] and not at.get("in_progress")
+            except Exception:
+                return False   # HA restarting
+        if not _wait(installed, 20 * 60 if s["core"] else 10 * 60, 10):
+            return False, f"still not on {s['to']} after waiting; check Settings → System → Updates"
+        _wait(lambda: False, 120 if s["core"] else 30, 10)   # let integrations finish starting
+        after = _health(ha)
+        broke = [s["before"]["titles"].get(e, e) for e in s["before"]["loaded"] if e not in after["loaded"]]
+        worse = after["unavailable"] - s["before"]["unavailable"]
+        if broke or worse > 10:
+            why = []
+            if broke:
+                why.append("stopped loading: " + ", ".join(broke[:6]))
+            if worse > 10:
+                why.append(f"{worse} more entities unavailable")
+            return False, ("updated, but " + "; ".join(why) + ". To roll back: Settings → System → Backups, restore the "
+                           "backup made just before this update.")
+        return True, f"on {s['to']}; all {len(s['before']['loaded'])} integrations still load"
+    return check, preview, run, verify
+
+
 def undo(ha, rec):
     """Put back what a step changed. Raises if it can't."""
     t = rec.get("tool")
@@ -497,6 +627,7 @@ READ = {
     "list_repairs": (t_list_repairs, "Open repair issues.", {}),
     "list_updates": (t_list_updates, "Pending updates.", {}),
     "get_backups": (t_get_backups, "Latest backups.", {}),
+    "get_update_radar": (t_get_update_radar, "Breaking changes between the installed Home Assistant and a version (default: latest), matched to this setup.", {"version": "str?"}),
 }
 
 WRITE = {
@@ -510,6 +641,9 @@ WRITE = {
                           {"id": "str", "config": "dict"}),
     "upsert_script": (_w_upsert("script"), "medium", "Create or replace a script (by object_id). Owner sees a diff.",
                       {"object_id": "str", "config": "dict"}),
+    "install_update": (_w_install_update(), "high", "Install one pending update (update.* entity) with a backup first, then compare health. "
+                       "Core updates are refused while Update Radar has fix-first items unless accept_flagged is true.",
+                       {"entity_id": "str", "accept_flagged": "bool?"}),
 }
 
 UNDOABLE = {"set_entity", "upsert_automation", "upsert_script"}

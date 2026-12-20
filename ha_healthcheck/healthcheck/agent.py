@@ -315,7 +315,9 @@ def _execute(which: str, ha=None):
             save(st2)
 
     try:
-        risky = any(T.RISK_ORDER[x["risk"]] >= 2 for x in steps) and not any(x["tool"] == "create_backup" for x in steps)
+        # install_update makes its own backup; other medium+ steps get one here.
+        risky = any(T.RISK_ORDER[x["risk"]] >= 2 and x["tool"] != "install_update" for x in steps) \
+            and not any(x["tool"] == "create_backup" for x in steps)
         if risky and not s.get("backed_up"):
             ha.ws({"type": "backup/generate_with_automatic_settings"})
             s["backed_up"] = _now()

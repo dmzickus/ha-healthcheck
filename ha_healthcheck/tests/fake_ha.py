@@ -214,6 +214,21 @@ class FakeHA:
                 n = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(n)
                 p = self.path
+                if p == "/api/services/update/install":
+                    body = json.loads(raw or b"{}")
+                    with ha.lock:
+                        s = ha.s["states"].get(body.get("entity_id"))
+                        if not s:
+                            return self._json({"message": "not found"}, 400)
+                        at = s.setdefault("attributes", {})
+                        at["installed_version"] = at.get("latest_version")
+                        s["state"] = "off"
+                        ha.s["log"].append(("install", body["entity_id"], bool(body.get("backup"))))
+                        for eid in ha.s.get("break_on_update", []):
+                            for e in ha.s["entries"]:
+                                if e["entry_id"] == eid:
+                                    e["state"] = "setup_error"
+                    return self._json([])
                 if p in ("/api/services/persistent_notification/create", "/api/services/persistent_notification/dismiss"):
                     body = json.loads(raw or b"{}")
                     with ha.lock:

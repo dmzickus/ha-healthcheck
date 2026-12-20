@@ -14,9 +14,9 @@ import { getPolicy, versionTooOld, event } from "./ops.js";
 import { writeReport } from "./writer.js";
 
 export const READ_TOOLS = ["get_overview", "list_unavailable", "list_integrations", "get_integration", "search_entities", "get_entity",
-  "references", "get_logs", "get_history", "get_automation", "get_script", "list_repairs", "list_updates", "get_backups"];
+  "references", "get_logs", "get_history", "get_automation", "get_script", "list_repairs", "list_updates", "get_backups", "get_update_radar"];
 export const WRITE_TOOLS = ["create_backup", "reload_integration", "set_entity", "remove_orphan_entities",
-  "upsert_automation", "upsert_script"];
+  "upsert_automation", "upsert_script", "install_update"];
 // Optional stronger model(s) for the agent (comma list in the AGENT_MODEL var), tried before the report model.
 // Off by default: on the free tier the bigger Flash models were too slow for an interactive loop (timeouts).
 export const AGENT_MODELS = "";
@@ -49,6 +49,9 @@ How to work
   Prefer reversible steps (set_entity disabled) over permanent ones (remove_orphan_entities).
 - Your plan must say something about every unavailable group with 5 or more entities: a step, a needs_human
   instruction, or one sentence in the summary on why you're leaving it.
+- Updates: only when the owner asks or it's the update check. For Home Assistant Core, call get_update_radar
+  first; put fixes for "fix_first" items as steps BEFORE install_update, and mention "take_a_look" items in
+  the summary. One install_update per plan, Core last. Never set accept_flagged unless the owner said to.
 - Keep plans short: the few steps that matter most, max 10. One step can cover up to 25 entities.
 - For automations and scripts, give the complete new config (HA's modern syntax: triggers/conditions/actions).
 - If nothing needs doing, answer "done" with a one-paragraph summary.
