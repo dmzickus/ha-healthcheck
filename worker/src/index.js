@@ -87,6 +87,7 @@ async function submit(req, env, ctx, url) {
     ? { analysis: a, stack_radar: stackRadar(body.stack_radar), created: Date.now(), paid: env.FREE_MODE === "1", report: null }
     : { analysis: a, update_radar: radarSection(body.update_radar), created: Date.now(), paid: env.FREE_MODE === "1", report: null };
   await env.REPORTS.put(`r:${id}`, JSON.stringify(rec), { expirationTtl: TTL });
+  ctx.waitUntil(event(env, "check", { kind: a.kind === "stack" ? "stack" : "ha", score: Math.round(a.score) }).catch(() => {}));
   if (rec.paid) ctx.waitUntil(generate(id, env));
 
   return json({

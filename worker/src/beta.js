@@ -2,6 +2,7 @@
 // A request only stores the email (and an optional note) and tells the owner (OPS_EMAIL).
 // Nobody gets a key automatically: the owner reviews and mints one with POST /api/admin/keys.
 import { sendEmail } from "./caretaker.js";
+import { event } from "./ops.js";
 
 const DAILY_CAP = 40;          // requests stored per day, across everyone
 const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i;
@@ -37,6 +38,7 @@ export async function betaRequest(req, env, ctx, page, esc) {
   if (n >= DAILY_CAP) return done("Lots of requests today. Please try again tomorrow.", 429);
   await env.REPORTS.put(`beta-count:${day}`, String(n + 1), { expirationTtl: 3 * 86400 });
   await env.REPORTS.put(k, JSON.stringify({ email, note, at: new Date().toISOString() }));
+  await event(env, "beta", { email, note: note.slice(0, 200) }).catch(() => {});
 
   if (env.OPS_EMAIL) {
     const p = sendEmail(env, env.OPS_EMAIL, `Caretaker beta request: ${email}`,

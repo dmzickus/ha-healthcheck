@@ -163,14 +163,17 @@ export async function digest(env, now = Date.now()) {
   if (env.RADAR_REPO_ID && (radarAge === null || radarAge > 36))
     attention.push(radarAge === null ? "Release data has never been published (check update-radar's Release watch Action)"
       : `Release data is ${radarAge}h old (check update-radar's Release watch Action)`);
+  const betaRows = evts.filter((e) => e.k === "beta").map((e) => `<li>${escHtml(e.email || "")}${e.note ? `: ${escHtml(e.note)}` : ""}</li>`).join("");
+  if (n("report_capped")) attention.push(`${n("report_capped")} reports hit the daily cap (raise DAILY_REPORTS if this is real traffic)`);
   const html = `<div style="font-family:system-ui,sans-serif;line-height:1.5">
 <h2 style="margin:0">Caretaker, last 24h</h2>
 ${attention.length ? `<p style="color:#b00"><b>Needs you:</b><br>${attention.join("<br>")}</p>` : "<p>Nothing needs you.</p>"}
 <p><b>${subs.active}</b> active (${subs.care || 0} Caretaker, ${subs.care_plus || 0} Caretaker+) · ~$${subs.mrr}/mo · ${n("signup")} new · ${n("cancel")} canceled · ${n("checkin")} check-ins · ${n("recover")} key recoveries</p>
 <table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>Fix</th><th>Applied</th><th>Failed</th><th>Entities changed</th></tr>${fixRows}</table>
 <p>AI: ${ai.length} calls, ${Math.round(aiTokens / 1000)}k tokens, ~$${aiCost.toFixed(3)}${subs.comp ? ` · ${subs.comp} free owner key(s) not counted` : ""}</p>
+<p><b>Launch:</b> ${n("check")} health checks run · ${n("report")} AI reports written${n("report_capped") ? ` · <b>${n("report_capped")} hit the daily report cap</b>` : ""} · ${n("beta")} beta requests${betaRows ? `</p><ul>${betaRows}</ul><p style="margin:0">` : ""}</p>
 <p>Update Radar data: ${radar ? `${escHtml(radar.latest)}, published ${radarAge}h ago` : "built-in copy (not published yet)"}</p></div>`;
-  const subject = `${attention.length ? "⚠ " : ""}Caretaker: ${subs.active} active, ${n("signup")} new, ${n("checkin")} check-ins`;
+  const subject = `${attention.length ? "⚠ " : ""}Caretaker: ${n("check")} checks, ${n("beta")} beta requests, ${subs.active} active`;
   return { subject, html, attention, subs, stats, ai: { calls: ai.length, tokens: aiTokens, cost_usd: aiCost }, counts: { signup: n("signup"), cancel: n("cancel"), checkin: n("checkin") } };
 }
 

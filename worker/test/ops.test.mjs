@@ -280,3 +280,16 @@ test("pages: terms, privacy, key, landing links; emails carry manage link", asyn
   await checkin(e, c, key, []);
   assert.ok(e._mails.at(-1).html.includes("Manage or cancel"));
 });
+
+test("digest: launch line counts checks, reports, cap hits and lists beta requests (escaped)", async () => {
+  const e = env(); const now = Date.now();
+  await event(e, "check", { kind: "ha", score: 80 }, now - 1000);
+  await event(e, "check", { kind: "ha", score: 60 }, now - 900);
+  await event(e, "report_capped", {}, now - 800);
+  await event(e, "beta", { email: "fan@example.com", note: "<i>zigbee</i>" }, now - 700);
+  const d = await digest(e, now);
+  assert.match(d.html, /2 health checks run/); assert.match(d.html, /1 beta requests/);
+  assert.match(d.html, /fan@example\.com: &lt;i&gt;zigbee/);
+  assert.ok(d.attention.some((a) => /daily cap/.test(a)));
+  assert.match(d.subject, /2 checks, 1 beta requests/);
+});
