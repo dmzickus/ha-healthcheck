@@ -102,7 +102,7 @@ async function agentView(){ const j=await (await fetch("agent")).json(); const c
   c.innerHTML=h;
   const on=(id,f)=>{const b=$(id); if(b) b.onclick=f;};
   on("astart",async()=>{$("astart").disabled=true; await fetch("agent-start",{method:"POST",body:JSON.stringify({request:$("areq").value})}); agentView();});
-  on("aupd",async()=>{$("aupd").disabled=true; await fetch("agent-start",{method:"POST",body:JSON.stringify({request:"Is it safe to update? Check pending updates; for Home Assistant Core use Update Radar, and plan any fixes first, then the update."})}); agentView();});
+  on("aupd",async()=>{$("aupd").disabled=true; await fetch("agent-start",{method:"POST",body:JSON.stringify({request:"Is it safe to update?",trigger:"update"})}); agentView();});
   const send=async()=>{const v=$("areq").value.trim(); if(!v) return; $("achat").disabled=true; await fetch("agent-chat",{method:"POST",body:JSON.stringify({message:v})}); agentView();};
   on("achat",send); const box=$("areq"); if(box) box.onkeydown=e=>{if(e.key==="Enter") send();};
   on("aplan",async()=>{$("aplan").disabled=true; await fetch("agent-approve",{method:"POST",body:JSON.stringify({which:"plan"})}); agentView();});
@@ -201,8 +201,10 @@ class Handler(BaseHTTPRequestHandler):
                 from . import agent
                 if not care_key():
                     return self._json({"error": "Caretaker key needed"}, 403)
-                req = str(self._body().get("request") or "").strip()[:500] or None
-                threading.Thread(target=_agent_run, args=(care_key(), req), daemon=True).start()
+                body = self._body()
+                req = str(body.get("request") or "").strip()[:500] or None
+                trig = "update" if body.get("trigger") == "update" else "manual"
+                threading.Thread(target=_agent_run, args=(care_key(), req, trig), daemon=True).start()
                 self._json({"ok": True})
             elif path == "agent-chat":
                 if not care_key():

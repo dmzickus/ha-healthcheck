@@ -170,16 +170,36 @@ def baseline_steps() -> list[dict]:
     return out
 
 
+def update_steps(ha) -> list[dict]:
+    """For the 'update' trigger: one install_update per pending update, Core/OS/Supervisor last.
+    Each still goes through install_update's own checks (Radar gate, never itself) before it can run."""
+    pend = [(e, (s.get("attributes") or {})) for e, s in T._states(ha).items()
+            if e.startswith("update.") and s.get("state") == "on" and not any(x in e for x in T.SELF_SLUGS)]
+    core = ("update.home_assistant_core_update", "update.home_assistant_operating_system_update",
+            "update.home_assistant_supervisor_update")
+    pend.sort(key=lambda p: (p[0] in core, core.index(p[0]) if p[0] in core else 0, p[0]))
+    return [{"tool": "install_update", "args": {"entity_id": e}, "entity_key": e,
+             "why": f"{a.get('title') or e}: {a.get('installed_version')} → {a.get('latest_version')}",
+             "success": "Installed, and everything that loaded before still loads."} for e, a in pend[:MAX_STEPS]]
+
+
 def _merge_baseline(plan: dict, extra: list[dict], tok: Tokenizer) -> int:
     covered = {e for s in plan["steps"] for e in (tok.back(s["args_tok"]).get("entity_ids") or [])}
+    covered |= {tok.back(s["args_tok"]).get("entity_id") for s in plan["steps"]}
     added = 0
     for b in extra:
-        ids = [e for e in b["args"]["entity_ids"] if e not in covered]
-        if not ids or len(plan["steps"]) >= MAX_STEPS:
-            continue
-        args = dict(b["args"], entity_ids=ids)
+        if "entity_key" in b:   # single-entity steps (updates)
+            if b["entity_key"] in covered or len(plan["steps"]) >= MAX_STEPS:
+                continue
+            ids, args = [b["entity_key"]], dict(b["args"])
+        else:
+            ids = [e for e in b["args"]["entity_ids"] if e not in covered]
+            if not ids or len(plan["steps"]) >= MAX_STEPS:
+                continue
+            args = dict(b["args"], entity_ids=ids)
         plan["steps"].append({"n": len(plan["steps"]) + 1, "tool": b["tool"], "args_tok": tok.out(args),
-                              "why": b["why"] + " (added by the built-in checks)", "success": b["success"],
+                              "why": b["why"] + ("" if b["tool"] == "install_update" else " (added by the built-in checks)"),
+                              "success": b["success"],
                               "risk": T.WRITE[b["tool"]][1], "status": "pending", "preview": None, "result": None,
                               "undo": None})
         covered.update(ids)
@@ -190,6 +210,7 @@ def _merge_baseline(plan: dict, extra: list[dict], tok: Tokenizer) -> int:
 # ---------- the loop ----------
 def _intro(trigger: str, request: str | None, overview: str) -> str:
     t = {"manual": "The owner asked for a look over their setup.",
+         "update": "The owner pressed 'Is it safe to update?'. Check pending updates with list_updates and get_update_radar; plan fixes for fix_first items. The updates themselves are added to your plan automatically, Core last.",
          "weekly": "This is the weekly check.",
          "alert": "Something just went wrong."}.get(trigger, "The owner asked for help.")
     ask = f"\nThe owner's request: {request}" if request else ""
@@ -209,7 +230,7 @@ def investigate(key: str, trigger: str = "manual", request: str | None = None, h
         cur = prev.get("status")
         if cur in ("investigating", "running"):
             raise RuntimeError("Caretaker is already working on something")
-        if cur == "awaiting_approval" and trigger not in ("manual", "chat"):
+        if cur == "awaiting_approval" and trigger not in ("manual", "chat", "update"):
             # Never replace a plan the owner hasn't answered with an automatic one.
             raise RuntimeError("a plan is waiting for the owner")
         cont = trigger == "chat" and prev.get("trigger") == "chat" and prev.get("msgs") and cur != "awaiting_approval"
@@ -284,7 +305,12 @@ def investigate(key: str, trigger: str = "manual", request: str | None = None, h
                     continue
                 msgs.append({"role": "model", "content": json.dumps({"type": kind, "summary": plan["summary"],
                                                                      "steps": [s["tool"] for s in plan["steps"]]})})
-                if trigger != "chat":   # chat plans are what the owner asked for, nothing more
+                if trigger == "update":   # the "Is it safe to update?" button: the updates themselves
+                    try:
+                        _merge_baseline(plan, update_steps(ha), tok)
+                    except Exception:
+                        traceback.print_exc()
+                elif trigger != "chat":   # chat plans are what the owner asked for, nothing more
                     try:
                         _merge_baseline(plan, (baseline or baseline_steps)(), tok)
                     except Exception:

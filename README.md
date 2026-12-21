@@ -89,3 +89,6 @@ Or connect the repo in the Cloudflare dashboard (Workers > Create > Import a rep
 Stripe: create a Payment Link and set `STRIPE_PAYMENT_LINK`. Add a webhook to `https://check.spotty-connection.fun/api/stripe-webhook`
 for `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted`, then set `FREE_MODE = "0"`.
 Caretaker: two subscription Payment Links ($12 with metadata `plan=care`, $29 with `plan=care_plus`) in `STRIPE_LINK_CARE` / `STRIPE_LINK_CARE_PLUS`.
+
+## License
+MIT, see [LICENSE](LICENSE). The hosted service (reports, Caretaker) is covered by its [terms](https://check.spotty-connection.fun/terms).

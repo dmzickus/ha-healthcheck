@@ -221,6 +221,16 @@ class AgentTest(unittest.TestCase):
         self.assertIn(("install", "update.home_assistant_core_update", True), self.log())   # backup requested
         self.assertNotEqual(self.log()[0][0], "backup")   # no extra agent backup: the update makes its own
 
+    def test_update_button_adds_the_updates_core_last(self):
+        self._updates()
+        model = Model({"type": "done", "message": "Looks safe."})
+        with mock.patch("healthcheck.release_alerts.fetch_bundle", return_value=self._bundle()):
+            s = agent.investigate("ct_x", trigger="update", request="Is it safe to update?", ha=self.client, step=model)
+        steps = s["plan"]["steps"]
+        self.assertEqual([x["args_tok"]["entity_id"] for x in steps], ["update.mosquitto_update", "update.home_assistant_core_update"])
+        self.assertEqual(s["status"], "awaiting_approval")
+        self.assertTrue(all(x["status"] == "pending" for x in steps))
+
     def test_update_refused_when_radar_flags_and_never_self(self):
         self._updates()
         self.ha.s["entries"].append({"entry_id": "e_mqtt", "domain": "mqtt", "title": "MQTT", "state": "loaded"})

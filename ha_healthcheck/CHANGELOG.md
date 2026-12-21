@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.5
+
+- "Is it safe to update?" always puts the pending updates in the plan (Core last), each still checked by Update Radar and backed up before it runs.
+- First approved change on a real install: removed 3 leftover entities (verified).
+- License: MIT.
+
 ## 0.9.4
 
 - Agent: one placeholder per person whatever the capitalization ("Dylan", "dylan"), with the right case restored locally (ids lowercase, prose as written). Fixes a mismatch where a plan could target `light.Dylan_s_lamp`.
