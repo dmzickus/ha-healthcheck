@@ -113,10 +113,14 @@ test("generate: both down -> friendly error, retried later; digest flags it", as
   await generate(id, e, fake({ gemini: () => new Response("x", { status: 503 }), anthropic: noCredits }));
   let rec = JSON.parse(e._store.get("r:abc"));
   assert.equal(rec.report, null);
-  assert.equal(rec.error, "Report generation failed. We'll retry when you reload.");
+  assert.equal(rec.error, "Report generation failed. It will retry in a few minutes.");
   const d = await digest(e, Date.now() + 1000);
   assert.ok(d.attention.some((a) => /1 paid reports failed to write/.test(a)), d.attention.join("; "));
-  // Next try succeeds via the backup.
+  // A reload right away doesn't retry (5 minute gap).
+  const calls = fake({ gemini: () => new Response("x", { status: 503 }), anthropic: antOk("# early") });
+  await generate(id, e, calls); assert.equal(calls.calls.length, 0);
+  // Next try (after the gap) succeeds via the backup.
+  rec.last_try = Date.now() - 6 * 60 * 1000; e._store.set("r:abc", JSON.stringify(rec));
   await generate(id, e, fake({ gemini: () => new Response("x", { status: 503 }), anthropic: antOk("# ok") }));
   rec = JSON.parse(e._store.get("r:abc"));
   assert.equal(rec.report, "# ok"); assert.equal(rec.report_by, "anthropic/claude-sonnet-5-5"); assert.equal(rec.error, undefined);
@@ -130,4 +134,23 @@ test("generate: stack reports use the stack prompt with Gemini too", async () =>
   await generate("stk", e, f);
   assert.match(f.calls[0].body.contents[0].parts[0].text, /self-hosting consultant[\s\S]*stack_radar/);
   assert.equal(JSON.parse(e._store.get("r:stk")).report, "# Stack");
+});
+
+
+test("generate: at most 3 tries per report, and a global daily cap across everyone", async () => {
+  const e = env({ REPORT_MODEL: "gemini", GEMINI_API_KEY: "g", ANTHROPIC_API_KEY: "a" });
+  const id = seed(e); const down = fake({ gemini: () => new Response("x", { status: 503 }), anthropic: noCredits });
+  for (let i = 0; i < 5; i++) {
+    const r = JSON.parse(e._store.get("r:abc")); r.last_try = 0; e._store.set("r:abc", JSON.stringify(r));
+    await generate(id, e, down);
+  }
+  const rec = JSON.parse(e._store.get("r:abc"));
+  assert.equal(rec.tries, 3); assert.match(rec.error, /couldn't be written/);
+
+  const e2 = env({ REPORT_MODEL: "gemini", GEMINI_API_KEY: "g", DAILY_REPORTS: "2" });
+  const ok = fake({ gemini: gemOk("# r") });
+  e2._store.set(`gen:${new Date().toISOString().slice(0, 10)}`, "2");
+  await generate(seed(e2), e2, ok);
+  assert.equal(ok.calls.length, 0);
+  assert.match(JSON.parse(e2._store.get("r:abc")).error, /Too many reports today/);
 });

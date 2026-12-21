@@ -69,6 +69,7 @@ test("paid webhook marks record paid; generate writes report", async () => {
   assert.equal(JSON.parse(e._store.get(`r:${id}`)).paid, true);
 
   const fake = async () => new Response(JSON.stringify({ content: [{ type: "text", text: "## Fix first\n- **Roku** down" }] }));
+  const rec = JSON.parse(e._store.get(`r:${id}`)); rec.last_try = 0; e._store.set(`r:${id}`, JSON.stringify(rec)); // past the retry gap
   await generate(id, e, fake);
   const page = await (await worker.fetch(new Request(`https://check.test/r/${id}`), e, c)).text();
   assert.ok(page.includes("<h2>Fix first</h2>") && page.includes("<b>Roku</b>"));

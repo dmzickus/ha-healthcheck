@@ -277,10 +277,29 @@ indexers or trackers. No filler.
 DATA:
 `;
 
+const MAX_TRIES = 3, RETRY_GAP_MS = 5 * 60 * 1000;
+const dailyReports = (env) => Number(env.DAILY_REPORTS) || 150;   // free AI reports per day, everyone combined
+
 export async function generate(id, env, fetchImpl = fetch) {
   const key = `r:${id}`;
   const rec = JSON.parse((await env.REPORTS.get(key)) || "null");
   if (!rec || rec.report) return;
+  // Retries: at most 3 tries per report, and not more than once every 5 minutes (the page auto-refreshes).
+  const now = Date.now();
+  if ((rec.tries || 0) >= MAX_TRIES || (rec.last_try && now - rec.last_try < RETRY_GAP_MS)) return;
+  // Global daily budget for AI reports, whoever asks (many IPs can't drain the model quota).
+  const day = new Date(now).toISOString().slice(0, 10);
+  const used = Number(await env.REPORTS.get(`gen:${day}`)) || 0;
+  if (used >= dailyReports(env)) {
+    rec.error = "Too many reports today. Your score and top issues are above; the full write-up will be ready tomorrow (reload then).";
+    rec.last_try = now;
+    await env.REPORTS.put(key, JSON.stringify(rec), { expirationTtl: TTL });
+    await event(env, "report_capped");
+    return;
+  }
+  await env.REPORTS.put(`gen:${day}`, String(used + 1), { expirationTtl: 3 * 86400 });
+  rec.tries = (rec.tries || 0) + 1;
+  rec.last_try = now;
   const prompt = rec.analysis.kind === "stack"
     ? STACK_PROMPT + JSON.stringify({ findings: rec.analysis, stack_radar: rec.stack_radar })
     : PROMPT + JSON.stringify(rec.analysis);
@@ -294,7 +313,7 @@ export async function generate(id, env, fetchImpl = fetch) {
     await event(env, "report", { by: out.by, usage: out.usage, cost_usd: out.cost_usd, fallback: out.errors.length > 0 });
   } catch (e) {
     console.error(`report ${id} failed: ${e.message}`);
-    rec.error = "Report generation failed. We'll retry when you reload.";
+    rec.error = rec.tries >= MAX_TRIES ? "The full write-up couldn't be written. Your score and top issues above are complete; run a new check later." : "Report generation failed. It will retry in a few minutes.";
     await event(env, "report_fail");
   }
   await env.REPORTS.put(key, JSON.stringify(rec), { expirationTtl: TTL });
@@ -358,7 +377,12 @@ async function view(id, env) {
   if (rec.report) return html(page(stack ? "Your Stack Report" : "Your Health Report", head + `<article>${markdown(rec.report)}</article>`));
   const top = `<h2>Top issues</h2><ul>${s.top.map((t) => `<li><b>${esc(t.severity)}</b> · ${esc(t.title)}</li>`).join("")}</ul>`;
   if (rec.paid) {
-    if (rec.error) { await generate(id, env); }
+    if (rec.error) {
+      await generate(id, env);
+      const r2 = JSON.parse((await env.REPORTS.get(`r:${id}`)) || "null") || rec;
+      if (r2.report) return html(page(stack ? "Your Stack Report" : "Your Health Report", head + `<article>${markdown(r2.report)}</article>`));
+      if (r2.error) return html(page(stack ? "Your Stack Check" : "Your Health Check", head + top + `<p>${esc(r2.error)}</p>`));
+    }
     return html(page("Writing your report…", head + top + `<p>Writing your full report, usually under a minute. This page refreshes on its own.</p>`, true));
   }
   const pay = checkoutUrl(env, id);
