@@ -49,6 +49,8 @@ The tools the agent can use are listed in `ha_healthcheck/healthcheck/agent_tool
 (shell, files, uninstalling, users, network) doesn't exist for it. The server only proxies the model
 and can narrow the tool list or pause the agent, never widen it.
 
+Dashboard card: [caretaker-card](https://github.com/dmzickus/caretaker-card) (HACS custom repository).
+
 Running it hands-off (kill switch, breaker, digest, setup): see [DEPLOY.md](DEPLOY.md). Tests: [TESTING.md](TESTING.md).
 
 ## Stack Check (Docker: Immich, Jellyfin and friends)
