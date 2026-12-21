@@ -404,7 +404,8 @@ function landing(env = {}) {
   </div>
   ${beta ? `<h3 id="beta">Try Caretaker free during the beta</h3><p>Caretaker and Caretaker+ are free while I test them with a small group. Ask for a key and I'll send one by hand. If you stay after the beta, you'll get a heads-up before any charge.</p>${betaForm()}` : ""}
   <p><b>Want a person to do it?</b> Hands-on fixes and custom builds (ESP32 devices, bigger projects) are quoted separately: email <a href="mailto:${builds}">${builds}</a>.</p>
-  <p><small>${env.STRIPE_PORTAL_LINK ? `<a href="${esc(env.STRIPE_PORTAL_LINK)}">Manage subscription</a> · ` : ""}<a href="/key">Lost your key?</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></small></p>`;
+  <p><small>${env.STRIPE_PORTAL_LINK ? `<a href="${esc(env.STRIPE_PORTAL_LINK)}">Manage subscription</a> · ` : ""}<a href="/key">Lost your key?</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></small></p>
+  <p><small>Short HA tips: <a href="https://www.youtube.com/@spottyconnection">YouTube</a> · <a href="https://www.instagram.com/spottyconnection.fun/">Instagram</a></small></p>`;
   return landingBase().replace("<!--pricing-->", pricing);
 }
 
