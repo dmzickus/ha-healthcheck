@@ -7,7 +7,7 @@ first, checks that every change worked, and undoes it if it didn't.
 **Your names and addresses stay home.** Everything runs inside your network as an add-on (no token to
 create). The free check shows exactly what would be sent before anything leaves. Caretaker's AI only
 ever sees placeholders like `light.<person1>_s_lamp` or `<ip2>`; the add-on keeps the real values and
-swaps them back in only when a step you approved runs. See [PRIVACY.md](PRIVACY.md) and
+swaps them back in only when a step you approved runs. Write-up: [dylanzickus.com/caretaker](https://dylanzickus.com/caretaker/). See [PRIVACY.md](PRIVACY.md) and
 [docs/agent-spec.md](docs/agent-spec.md).
 
 ## Install (add-on, recommended)
