@@ -10,8 +10,9 @@ would be sent before anything leaves your network. **Send** gets your report wit
 notification listing which breaking changes affect *your* setup. Only public release notes are
 downloaded; the matching happens here.
 
-## Caretaker (subscription)
+## Caretaker (free beta)
 
+Caretaker is free during the beta: request a key at https://check.spotty-connection.fun/#beta.
 Paste your key into **Configuration → caretaker_key** and restart the app. Then use the
 **Caretaker agent** panel:
 

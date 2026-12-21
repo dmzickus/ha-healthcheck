@@ -24,8 +24,9 @@ notification listing which breaking changes hit *your* setup and what to do, bef
 It downloads only the public release notes and matches them on your machine
 (`healthcheck/release_alerts.py`). Turn it off with the **Release alerts** option.
 
-## Caretaker ($12/mo) and Caretaker+ ($29/mo)
-Paste the key from your welcome email into the add-on's Configuration tab, then use the
+## Caretaker and Caretaker+ (free beta)
+Caretaker is free while it's in beta: [request a key](https://check.spotty-connection.fun/#beta)
+(later $12/mo, or $29/mo with chat). Paste the key from your email into the add-on's Configuration tab, then use the
 **Caretaker agent** panel in the sidebar.
 
 - **Look over my setup**: it investigates with read-only tools, then proposes a plan. Each step shows

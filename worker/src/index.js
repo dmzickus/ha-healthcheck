@@ -14,6 +14,7 @@ import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
 import { scheduled as opsScheduled, event } from "./ops.js";
 import { publishBundle, validateBundle, vcmp } from "./publish.js";
 import { writeReport } from "./writer.js";
+import { betaOpen, betaForm, betaRequest } from "./beta.js";
 import { step as agentStep, notify as agentNotify } from "./agent.js";
 
 import { verdicts, renderRadar, updatesPage } from "./radar.js";
@@ -36,6 +37,7 @@ export default {
       if (req.method === "POST" && url.pathname === "/api/agent/notify") return await agentNotify(req, env, ctx);
       const care = await caretakerRoute(req, env, ctx, url);
       if (care) return care;
+      if (req.method === "POST" && url.pathname === "/api/beta") return await betaRequest(req, env, ctx, page, esc);
       if (req.method === "POST" && url.pathname === "/api/submit") return await submit(req, env, ctx, url);
       if (req.method === "POST" && url.pathname === "/api/stripe-webhook") return await webhook(req, env, ctx, url);
       if (url.pathname === "/api/radar/bundle") {
@@ -366,13 +368,16 @@ async function view(id, env) {
 
 function landing(env = {}) {
   const builds = env.BUILDS_EMAIL || "builds@spotty-connection.fun";
-  const buy = (link, label) => link ? `<a class="btn" href="${esc(link)}">${label}</a>` : `<small>Opening soon</small>`;
+  const beta = betaOpen(env);
+  const buy = (link, label) => link ? `<a class="btn" href="${esc(link)}">${label}</a>` : `<small><a href="#beta">Free during the beta</a></small>`;
+  const price = (n) => beta ? `<p class="price">Free beta</p><small>$${n}/mo after the beta</small>` : `<p class="price">$${n}/mo</p>`;
   const pricing = `<h2 id="pricing">Plans</h2>
   <div class="plans">
   <div class="plan"><h3>Health Check</h3><p class="price">Free</p><p>Score, your top 3 fixes with step-by-step instructions, and release alerts for your setup.</p><small>Install the add-on and run a check.</small></div>
-  <div class="plan" id="caretaker"><h3>${PLANS.care.name}</h3><p class="price">$${PLANS.care.price}/mo</p><p>Weekly look-over and hourly problem alerts. Plans fixes and safe updates (Update Radar, backup first, health check after) that you approve. Every change is checked and undone if it doesn't work.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
-  <div class="plan"><h3>${PLANS.care_plus.name}</h3><p class="price">$${PLANS.care_plus.price}/mo</p><p>Everything in Caretaker, plus chat: ask why something happens, or have it build automations, scripts and dashboard views, shown as a diff before anything changes.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
+  <div class="plan" id="caretaker"><h3>${PLANS.care.name}</h3>${price(PLANS.care.price)}<p>Weekly look-over and hourly problem alerts. Plans fixes and safe updates (Update Radar, backup first, health check after) that you approve. Every change is checked and undone if it doesn't work.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
+  <div class="plan"><h3>${PLANS.care_plus.name}</h3>${price(PLANS.care_plus.price)}<p>Everything in Caretaker, plus chat: ask why something happens, or have it build automations, scripts and dashboard views, shown as a diff before anything changes.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
   </div>
+  ${beta ? `<h3 id="beta">Try Caretaker free during the beta</h3><p>Caretaker and Caretaker+ are free while I test them with a small group. Ask for a key and I'll send one by hand. If you stay after the beta, you'll get a heads-up before any charge.</p>${betaForm()}` : ""}
   <p><b>Want a person to do it?</b> Hands-on fixes and custom builds (ESP32 devices, bigger projects) are quoted separately: email <a href="mailto:${builds}">${builds}</a>.</p>
   <p><small>${env.STRIPE_PORTAL_LINK ? `<a href="${esc(env.STRIPE_PORTAL_LINK)}">Manage subscription</a> · ` : ""}<a href="/key">Lost your key?</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></small></p>`;
   return landingBase().replace("<!--pricing-->", pricing);
@@ -406,7 +411,8 @@ function page(title, body, refresh = false, head = "") {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${refresh ? '<meta http-equiv="refresh" content="10">' : ""}<title>${esc(title)}</title>${head}<style>
 body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;line-height:1.6;color:#1d1d1f}
-a.btn{display:inline-block;background:#0b6bcb;color:#fff;padding:.7rem 1.2rem;border-radius:8px;text-decoration:none}
+a.btn,button.btn{border:0;font-size:1rem;cursor:pointer;display:inline-block;background:#0b6bcb;color:#fff;padding:.7rem 1.2rem;border-radius:8px;text-decoration:none}
+form.beta{display:grid;gap:.6rem;max-width:480px;margin:1rem 0;position:relative}form.beta label{display:grid;gap:.25rem}form.beta input,form.beta textarea{font:inherit;padding:.5rem;border:1px solid #ccc;border-radius:8px}
 code{background:#f5f5f7;padding:0 .3rem;border-radius:4px}h3{margin-bottom:.2rem}
 .plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem}.plan{border:1px solid #ddd;border-radius:10px;padding:1rem}
 .price{font-size:1.4rem;font-weight:600;margin:.2rem 0}

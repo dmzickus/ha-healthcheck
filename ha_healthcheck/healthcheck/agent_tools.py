@@ -423,9 +423,19 @@ def _w_set_entity():
         return p
 
     def preview(a, snap):
-        p = _payload(a)
-        what = ", ".join(f"{k.replace('_by', '')} → {v if v is not None else 'cleared'}" for k, v in p.items())
-        return f"Change {len(snap)} entit{'y' if len(snap) == 1 else 'ies'} ({what}): " + ", ".join(snap)
+        n = len(snap)
+        noun = f"{n} entit{'y' if n == 1 else 'ies'}"
+        parts = []
+        if "disabled" in a:
+            parts.append("disable" if a["disabled"] else "re-enable")
+        if "hidden" in a:
+            parts.append("hide" if a["hidden"] else "unhide")
+        if "name" in a:
+            parts.append(f"rename to \"{a['name']}\"" if a["name"] else "reset the name")
+        if "area_id" in a:
+            parts.append(f"move to area {a['area_id']}" if a["area_id"] else "clear the area")
+        verb = " and ".join(parts) or "change"
+        return f"{verb[0].upper() + verb[1:]} {noun}: " + ", ".join(snap)
 
     def run(ha, a, snap):
         p = _payload(a)

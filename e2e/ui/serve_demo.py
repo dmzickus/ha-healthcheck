@@ -29,7 +29,7 @@ def model(key, body):
             "needs_human": ["Check that the living room TV is plugged in and on Wi-Fi."],
             "steps": [{"tool": "reload_integration", "args": {"entry_id": "e_roku"}, "why": "It's stuck retrying after a network blip.", "success": "Roku shows as loaded."},
                       {"tool": "set_entity", "args": {"entity_ids": [lamp], "disabled": True}, "why": "Unavailable for 20 days and nothing uses it.", "success": "It's disabled (undo anytime)."},
-                      {"tool": "upsert_automation", "args": {"id": "lamp_reminder", "config": {"alias": "Tell me when a lamp drops off", "triggers": [{"trigger": "state", "entity_id": "light.ok", "to": "unavailable", "for": "01:00:00"}], "actions": [{"action": "notify.notify", "data": {"message": "A lamp went offline"}}]}}, "why": "So you hear about it next time.", "success": "The automation is on."}]}
+                      {"tool": "upsert_automation", "args": {"id": "lamp_reminder", "config": {"alias": "Tell me when a lamp drops off", "triggers": [{"trigger": "state", "entity_id": "light.living_room_lamp", "to": "unavailable", "for": "01:00:00"}], "actions": [{"action": "notify.notify", "data": {"message": "A lamp went offline"}}]}}, "why": "So you hear about it next time.", "success": "The automation is on."}]}
 agent._server_step = model
 from healthcheck.web import serve
 serve()

@@ -112,3 +112,39 @@ test("report always shows the score out of 100", async () => {
   await generate(id, e, fake);
   assert.ok(JSON.parse(e._store.get(`r:${id}`)).report.includes(`${s}/100`));
 });
+
+const form = (fields) => { const f = new FormData(); for (const [k, v] of Object.entries(fields)) f.set(k, v);
+  return new Request("https://check.test/api/beta", { method: "POST", body: f }); };
+
+test("beta: landing offers the free beta form while billing is off", async () => {
+  const r = await worker.fetch(new Request("https://check.test/"), env(), ctx());
+  const t = await r.text();
+  assert.match(t, /Free beta/); assert.match(t, /action="\/api\/beta"/); assert.match(t, /\$12\/mo after the beta/);
+  const r2 = await worker.fetch(new Request("https://check.test/"), env({ STRIPE_LINK_CARE: "https://x" }), ctx());
+  assert.doesNotMatch(await r2.text(), /api\/beta/);
+});
+
+test("beta: stores a request once, tells the owner, sends nothing to the requester", async () => {
+  const sent = []; const orig = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { sent.push(JSON.parse(o.body)); return new Response("{}", { status: 200 }); };
+  try {
+    const e = env({ OPS_EMAIL: "owner@test", RESEND_API_KEY: "re_x" }), c = ctx();
+    const r = await worker.fetch(form({ email: "Fan@Example.com", note: "<b>zigbee</b> drops" }), e, c); await c.all();
+    assert.equal(r.status, 200); assert.match(await r.text(), /on the list/);
+    assert.ok(e._store.get("beta:fan@example.com"));
+    assert.equal(sent.length, 1); assert.deepEqual(sent[0].to, ["owner@test"]);
+    assert.match(sent[0].html, /&lt;b&gt;zigbee/);
+    const again = await worker.fetch(form({ email: "fan@example.com" }), e, ctx());
+    assert.match(await again.text(), /already on the list/); assert.equal(sent.length, 1);
+  } finally { globalThis.fetch = orig; }
+});
+
+test("beta: rejects bad emails, drops bots, caps per day, closed once billing is on", async () => {
+  const e = env();
+  assert.equal((await worker.fetch(form({ email: "nope" }), e, ctx())).status, 400);
+  await worker.fetch(form({ email: "bot@x.com", website: "spam" }), e, ctx());
+  assert.equal(e._store.get("beta:bot@x.com"), undefined);
+  e._store.set(`beta-count:${new Date().toISOString().slice(0, 10)}`, "40");
+  assert.equal((await worker.fetch(form({ email: "late@x.com" }), e, ctx())).status, 429);
+  assert.equal((await worker.fetch(form({ email: "a@x.com" }), env({ STRIPE_LINK_CARE: "https://x" }), ctx())).status, 410);
+});

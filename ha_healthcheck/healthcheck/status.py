@@ -4,7 +4,7 @@ sensor.caretaker_status: idle / looking / waiting_for_you / working / done / fai
 sensor.health_check_score: the latest score out of 100
 Plain states set through the REST API: local only, nothing is sent anywhere.
 """
-import traceback
+import sys
 
 LABEL = {"investigating": "looking", "awaiting_approval": "waiting_for_you", "running": "working",
          "done": "done", "failed": "failed", "stopped": "idle", "chatting": "chatting"}
@@ -23,8 +23,8 @@ def publish_agent(session: dict | None, post=None):
                            "needs_you": len(plan.get("needs_human") or []),
                            "summary": (plan.get("summary") or s.get("message") or "")[:250],
                            "updated": s.get("finished") or s.get("started")}})
-    except Exception:
-        traceback.print_exc()
+    except Exception as e:
+        _quiet("sensor.caretaker_status", e)
 
 
 def publish_score(score, findings: int | None = None, post=None):
@@ -34,5 +34,11 @@ def publish_score(score, findings: int | None = None, post=None):
         post("/api/states/sensor.health_check_score", {
             "state": score, "attributes": {"friendly_name": "Health Check score", "unit_of_measurement": "/100",
                                            "icon": "mdi:heart-pulse", "findings": findings}})
-    except Exception:
-        traceback.print_exc()
+    except Exception as e:
+        _quiet("sensor.health_check_score", e)
+
+
+def _quiet(name: str, e: Exception):
+    # One line, not a traceback: usually Home Assistant is still starting or restarting.
+    print(f"Couldn't update {name} yet ({type(e).__name__}: {e}); will retry on the next change.",
+          file=sys.stderr, flush=True)

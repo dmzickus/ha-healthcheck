@@ -89,7 +89,7 @@ async function agentView(){ const j=await (await fetch("agent")).json(); const c
           if(x.why) h+="<br>"+esc(x.why);
           if(x.preview) h+="<pre style='max-height:220px'>"+esc(x.preview)+"</pre>";
           if(x.success) h+="<small>Done when: "+esc(x.success)+"</small><br>";
-          if(x.result) h+="<small>"+esc(x.result)+"</small>";
+          if(x.result) h+="<small>Result: "+esc(x.result)+"</small>";
           if(x.status==="done"&&x.undo) h+=" <button class='alt' data-undo='"+x.n+"'>Undo</button>";
           h+="</div>";});}
       if(s.status==="awaiting_approval"){

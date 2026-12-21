@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.7
+
+- Plans say what an entity change does in plain words ("Disable 1 entity: light.x") instead of internal field names.
+- Step results are labelled ("Result: loaded").
+- If Home Assistant is still starting, the dashboard sensors log one short line instead of a traceback.
+- Caretaker is free during the beta: request a key on the website.
+
 ## 0.9.6
 
 - Safe updates: recognize this app's own update entity by name and title (it was offered on a real install), and refuse "updates" whose latest version is older than the installed one (a HACS integration offered a downgrade). Both found on the first live run and caught before approval.
