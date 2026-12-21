@@ -301,7 +301,19 @@ def t_get_backups(ha, a):
             "backups": [{k: x.get(k) for k in ("date", "name", "size")} for x in (b.get("backups") or [])][-5:]}
 
 
-SELF_SLUGS = ("ha_healthcheck",)
+SELF_SLUGS = ("ha_healthcheck", "ha_health_check")
+SELF_TITLES = ("ha health check",)
+
+
+def is_self_update(entity_id: str, attrs: dict) -> bool:
+    """This app's own update entity (its id comes from the app's name, so match name and title too)."""
+    return any(x in entity_id for x in SELF_SLUGS) or str(attrs.get("title") or "").strip().lower() in SELF_TITLES
+
+
+def _vt(v):
+    """Version as a comparable tuple, or None if it doesn't look like one (e.g. a git hash)."""
+    nums = re.findall(r"\d+", str(v or "").lstrip("vV").split("-")[0].split("+")[0])
+    return tuple(int(x) for x in nums) if nums else None
 
 
 def _radar(ha, target_version=None, bundle_fn=None, from_version=None):
@@ -519,8 +531,12 @@ def _w_install_update():
         at = s.get("attributes") or {}
         if s.get("state") != "on":
             return False, f"already up to date ({at.get('installed_version')})", None
-        if any(x in eid for x in SELF_SLUGS):
+        if is_self_update(eid, at):
             return False, "Caretaker doesn't update itself; update this app from the Apps page", None
+        a_now, a_new = _vt(at.get("installed_version")), _vt(at.get("latest_version"))
+        if a_now and a_new and a_new < a_now:
+            return False, (f"'latest' ({at.get('latest_version')}) is older than what's installed "
+                           f"({at.get('installed_version')}); that would be a downgrade, so it's skipped"), None
         if at.get("in_progress"):
             return False, "an install is already running", None
         snap = {"title": at.get("title") or eid, "from": at.get("installed_version"), "to": at.get("latest_version"),

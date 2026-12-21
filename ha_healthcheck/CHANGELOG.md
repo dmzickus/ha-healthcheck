@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6
+
+- Safe updates: recognize this app's own update entity by name and title (it was offered on a real install), and refuse "updates" whose latest version is older than the installed one (a HACS integration offered a downgrade). Both found on the first live run and caught before approval.
+
 ## 0.9.5
 
 - "Is it safe to update?" always puts the pending updates in the plan (Core last), each still checked by Update Radar and backed up before it runs.

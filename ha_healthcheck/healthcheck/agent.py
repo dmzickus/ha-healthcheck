@@ -173,8 +173,12 @@ def baseline_steps() -> list[dict]:
 def update_steps(ha) -> list[dict]:
     """For the 'update' trigger: one install_update per pending update, Core/OS/Supervisor last.
     Each still goes through install_update's own checks (Radar gate, never itself) before it can run."""
+    def downgrade(a):
+        now, new = T._vt(a.get("installed_version")), T._vt(a.get("latest_version"))
+        return bool(now and new and new < now)
     pend = [(e, (s.get("attributes") or {})) for e, s in T._states(ha).items()
-            if e.startswith("update.") and s.get("state") == "on" and not any(x in e for x in T.SELF_SLUGS)]
+            if e.startswith("update.") and s.get("state") == "on"
+            and not T.is_self_update(e, s.get("attributes") or {}) and not downgrade(s.get("attributes") or {})]
     core = ("update.home_assistant_core_update", "update.home_assistant_operating_system_update",
             "update.home_assistant_supervisor_update")
     pend.sort(key=lambda p: (p[0] in core, core.index(p[0]) if p[0] in core else 0, p[0]))

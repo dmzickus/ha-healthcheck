@@ -197,8 +197,10 @@ class AgentTest(unittest.TestCase):
             "title": "Home Assistant Core", "installed_version": "2026.11.3", "latest_version": "2026.12.2", "release_summary": "December release"}}
         self.ha.s["states"]["update.mosquitto_update"] = {"state": "on", "last_changed": ago(1), "attributes": {
             "title": "Mosquitto broker", "installed_version": "6.4", "latest_version": "6.5"}}
-        self.ha.s["states"]["update.ha_healthcheck_update"] = {"state": "on", "last_changed": ago(1), "attributes": {
+        self.ha.s["states"]["update.ha_health_check_update"] = {"state": "on", "last_changed": ago(1), "attributes": {
             "title": "HA Health Check", "installed_version": "0.6.4", "latest_version": "0.7.0"}}
+        self.ha.s["states"]["update.govee_iot_update"] = {"state": "on", "last_changed": ago(1), "attributes": {
+            "title": None, "installed_version": "v0.3.4-TheBigActualFix", "latest_version": "v0.3.3.2-TheBigFix"}}
         self.ha.s["entries"][0]["state"] = "loaded"
 
     def _bundle(self, fix_first=False):
@@ -235,10 +237,13 @@ class AgentTest(unittest.TestCase):
         self._updates()
         self.ha.s["entries"].append({"entry_id": "e_mqtt", "domain": "mqtt", "title": "MQTT", "state": "loaded"})
         model = Model(self.plan_flow([{"tool": "install_update", "args": {"entity_id": "update.home_assistant_core_update"}},
-                                      {"tool": "install_update", "args": {"entity_id": "update.ha_healthcheck_update"}}]))
+                                      {"tool": "install_update", "args": {"entity_id": "update.ha_health_check_update"}},
+                                      {"tool": "install_update", "args": {"entity_id": "update.govee_iot_update"}}]))
         with mock.patch("healthcheck.release_alerts.fetch_bundle", return_value=self._bundle(fix_first=True)):
             s = agent.investigate("ct_x", ha=self.client, step=model)
-        a, b = s["plan"]["steps"]
+        a, b, c = s["plan"]["steps"]
+        self.assertEqual(c["status"], "skipped")
+        self.assertIn("downgrade", c["result"])
         self.assertEqual(a["status"], "skipped")
         self.assertIn("fix them first", a["result"])
         self.assertEqual(b["status"], "skipped")
