@@ -405,7 +405,7 @@ function landing(env = {}, from = null) {
   const price = (n) => beta ? `<p class="price">Free beta</p><small>$${n}/mo after the beta</small>` : `<p class="price">$${n}/mo</p>`;
   const pricing = `<h2 id="pricing">Plans</h2>
   <div class="plans">
-  <div class="plan"><h3>Health Check</h3><p class="price">Free</p><p>Score, your top 3 fixes with step-by-step instructions, and release alerts for your setup.</p><small>Install the add-on and run a check.</small></div>
+  <div class="plan"><h3>Health Check</h3><p class="price">Free</p><p>Score, your top 3 fixes with step-by-step instructions, and Update Radar: release alerts for Home Assistant, plus Safe, Read this first or Wait for every custom integration and dashboard card update.</p><small>Install the add-on and run a check.</small></div>
   <div class="plan" id="caretaker"><h3>${PLANS.care.name}</h3>${price(PLANS.care.price)}<p>Weekly look-over and hourly problem alerts. Plans fixes and safe updates (Update Radar, backup first, health check after) that you approve. Every change is checked and undone if it doesn't work.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
   <div class="plan"><h3>${PLANS.care_plus.name}</h3>${price(PLANS.care_plus.price)}<p>Everything in Caretaker, plus chat: ask why something happens, or have it build automations, scripts and dashboard views, shown as a diff before anything changes.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
   </div>
@@ -427,7 +427,7 @@ function landingBase(from) {
   <p>You can: Home Assistant now lets AI apps change things directly, without asking first. Caretaker is the careful version:</p>
   <ul><li><b>Nothing changes until you approve the plan</b>, and each step shows exactly what will change (a diff for automations and dashboards).</li>
   <li><b>Backups and undo.</b> A backup before risky steps, a check after every step, automatic undo when a check fails, and an Undo button afterwards.</li>
-  <li><b>Safe updates.</b> Update Radar matches each Home Assistant release's breaking changes to <i>your</i> setup, so fixes happen before the update, not after.</li>
+  <li><b>Safe updates.</b> Update Radar matches each Home Assistant release's breaking changes to <i>your</i> setup, so fixes happen before the update, not after. Custom integrations and cards get a verdict too, and it won't install one marked Wait unless you say so.</li>
   <li><b>It watches while you're away.</b> Hourly checks for integrations that stop working, devices dropping off, missed backups and full disks.</li></ul>
   <h2>Your names and addresses stay home</h2>
   <ul><li>Caretaker runs <b>inside your network</b> as an add-on. Home Assistant grants it access, so there's no token to create or paste.</li>
