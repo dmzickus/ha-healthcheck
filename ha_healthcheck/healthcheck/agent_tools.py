@@ -150,6 +150,11 @@ def t_overview(ha, a):
     raw.update(dict(zip(["config_entries", "entity_registry", "repairs", "system_log", "backup_info"],
                         ha.ws_many([{"type": "config_entries/get"}, {"type": "config/entity_registry/list"},
                                     {"type": "repairs/list_issues"}, {"type": "system_log/list"}, {"type": "backup/info"}]))))
+    try:
+        from .broken_refs import fetch, scan
+        raw["broken_refs"] = scan(raw, fetch(ha.ws_many, raw["states"]))
+    except Exception as e:
+        print(f"Broken-reference check skipped: {type(e).__name__}", flush=True)
     an = analyze(raw)
     return {"version": an.get("version"), "score": an.get("score"), "entities": an.get("entity_count"),
             "unavailable": an.get("unavailable_count"), "integrations": an.get("integration_count"),

@@ -5,7 +5,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .payload import basic_report, build
+from .payload import basic_report, build_local
 from .send import send, server_url
 
 STATE: dict = {"payload": None}
@@ -27,6 +27,7 @@ pre{background:#f5f5f7;padding:1rem;border-radius:8px;max-height:420px;overflow:
 <button id="run">Run check</button>
 <div id="step2" class="hide">
   <h2 id="score"></h2>
+  <div id="since"></div>
   <h3>Exactly what would be sent to <span id="srv"></span></h3>
   <pre id="preview"></pre>
   <button id="send">Send &amp; get my report</button>
@@ -43,10 +44,18 @@ pre{background:#f5f5f7;padding:1rem;border-radius:8px;max-height:420px;overflow:
 <div id="care"><p>Loading…</p></div>
 <script>
 const $=id=>document.getElementById(id);
+function since(d){ const c=$('since'); if(!d){c.innerHTML='<p class="note">First check. Next time, this shows what got fixed and what is new.</p>';return;}
+  const diff=d.score-d.score_before, list=(t,a)=>a.length?'<p><b>'+t+'</b></p><ul>'+a.map(x=>'<li>'+x+'</li>').join('')+'</ul>':'';
+  const n=d.fixed.length+d.new.length+d.first_look.length+d.changed.length;
+  c.innerHTML='<div class="note"><b>Since your last check</b> ('+esc(new Date(d.at).toLocaleString())+'): '+
+    (diff?'score '+(diff>0?'up ':'down ')+Math.abs(diff)+', from '+d.score_before+' to '+d.score:'score still '+d.score)+(n?'':'. Nothing changed.')+
+    list('✓ Fixed',d.fixed.map(esc))+list('New',d.new.map(esc))+list('Checked for the first time',d.first_look.map(esc))+
+    list('Changed',d.changed.map(x=>esc(x.before)+' → '+esc(x.after)))+'<small>Kept on this device, never sent.</small></div>'; }
 $('run').onclick=async()=>{ $('run').disabled=true; $('run').textContent='Checking…';
   const r=await fetch('run',{method:'POST'}); const j=await r.json(); $('run').disabled=false; $('run').textContent='Run again';
   if(j.error){$('result').textContent='Error: '+j.error;return;}
   $('score').textContent='Score '+j.analysis.score+'/100 · '+j.analysis.findings.length+' findings';
+  since(j.since);
   $('srv').textContent=j.server; $('preview').textContent=JSON.stringify(j.payload,null,2); $('step2').classList.remove('hide'); };
 $('send').onclick=async()=>{ $('send').disabled=true; const r=await fetch('send',{method:'POST'}); const j=await r.json();
   if(j.error){$('result').textContent='Error: '+j.error;$('send').disabled=false;return;}
@@ -201,11 +210,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "run":
                 from .collect import collect
-                STATE["payload"] = build(collect())
+                from .history import record
+                STATE["payload"], entry = build_local(collect())
+                since = record(entry)
                 from .status import publish_score
                 an = STATE["payload"]["analysis"]
                 publish_score(an.get("score"), len(an.get("findings") or []))
-                self._json({"payload": STATE["payload"], "analysis": STATE["payload"]["analysis"], "server": server_url()})
+                self._json({"payload": STATE["payload"], "analysis": STATE["payload"]["analysis"], "since": since, "server": server_url()})
             elif path == "send":
                 if not STATE["payload"]:
                     return self._json({"error": "Run the check first"}, 400)

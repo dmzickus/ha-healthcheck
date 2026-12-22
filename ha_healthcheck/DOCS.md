@@ -6,6 +6,13 @@ Open **Health Check** in the sidebar and press **Run check**. You'll see your sc
 would be sent before anything leaves your network. **Send** gets your report with your top fixes;
 **Free offline report** never sends anything.
 
+**Since your last check** shows what got fixed, what's new and how your score moved. That history stays
+on your device.
+
+**Broken references:** the check looks up every entity, device and action your automations, scripts and
+dashboards name, and lists the ones that no longer exist. It skips automations that are turned off, steps
+you disabled, hidden dashboard views, and names built inside a template, so it can miss some.
+
 **Release alerts** (on by default): when a Home Assistant release comes out, you get one
 notification listing which breaking changes affect *your* setup. Only public release notes are
 downloaded; the matching happens here.

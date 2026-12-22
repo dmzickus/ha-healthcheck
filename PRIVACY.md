@@ -30,6 +30,13 @@ version first showed up is remembered in a file on your machine. If your project
 public file, you still get a verdict, just no summary. The summaries are written by Google's Gemini
 from public release notes; nothing about you is involved.
 
+**Broken references:** your automations, scripts and dashboards are read **on your machine** to find
+entities, devices and actions that no longer exist. Only the automation, script or dashboard's ID and the
+missing IDs are in the findings, never the configs. People's names in them are replaced with `<person>`.
+
+**Check history:** each check's score and finding titles are kept in the add-on's own storage (the last 20)
+to show what changed. They are never sent.
+
 **How:** everything is collected and analysed on your own machine. Before any upload you see the
 exact JSON. You can also download it, or generate a free offline report and send nothing.
 

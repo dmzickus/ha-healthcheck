@@ -179,6 +179,11 @@ def collect() -> dict:
         "states": _rest(base, token, "/api/states"),
     }
     data.update(asyncio.run(_ws_collect(ws, token)))
+    try:
+        from .broken_refs import fetch
+        data["ref_configs"] = fetch(lambda cmds: asyncio.run(_ws_many(ws, token, cmds)), data["states"])
+    except Exception as e:  # an extra check; it must never stop the main one
+        print(f"Couldn't read automations and dashboards for the broken-reference check: {type(e).__name__}", flush=True)
     sup_info = _supervisor("/info")
     addons = _supervisor("/addons")
     data["supervisor_info"] = sup_info

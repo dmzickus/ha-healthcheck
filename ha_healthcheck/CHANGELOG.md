@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.0
+
+- New check: **broken references.** Finds automations, scripts and dashboards that use an entity, device or action that no longer exists, and suggests the new name when it's obvious. Caretaker sees these too and can plan the fix.
+- New: **Since your last check** shows what got fixed, what's new and how your score moved. Kept on your device, never sent.
+- Fixed: if Home Assistant didn't answer about backups, the check said "No automatic backups" and took points off. It now says it couldn't check, and your score isn't affected.
+- Your score can drop a little after this update because more is checked.
+
 ## 0.10.0
 
 - New: **Will an update break my setup?** Safe / Read this first / Wait for every custom integration and dashboard card with an update waiting, with the reason and a link to the notes. Worked out on your device.

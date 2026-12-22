@@ -97,6 +97,13 @@ class FakeHA:
                 return True, copy.deepcopy(s["system_log"])
             if t == "backup/info":
                 return True, copy.deepcopy(s["backup"])
+            if t == "config/device_registry/list":
+                return True, copy.deepcopy(s.get("devices", []))
+            if t == "get_services":
+                return True, copy.deepcopy(s.get("services", {"light": {"turn_on": {}, "turn_off": {}}}))
+            if t in ("automation/config", "script/config"):
+                cfg = s.get("loaded", {}).get(msg.get("entity_id"))
+                return (True, {"config": copy.deepcopy(cfg)}) if cfg else (False, {"code": "not_found", "message": "Entity not found"})
             if t == "manifest/list":
                 return True, [{"domain": e["domain"], "is_built_in": True} for e in s["entries"]]
             if t == "config/auth/list":
