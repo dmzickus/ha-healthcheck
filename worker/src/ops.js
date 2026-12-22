@@ -1,3 +1,4 @@
+import { visitTotals, CHANNELS } from "./visits.js";
 // Running Caretaker hands-off: kill switch, circuit breaker, events, ops digest, key recovery,
 // terms/privacy pages.
 //
@@ -165,6 +166,10 @@ export async function digest(env, now = Date.now()) {
       : `Release data is ${radarAge}h old (check update-radar's Release watch Action)`);
   const betaRows = evts.filter((e) => e.k === "beta").map((e) => `<li>${escHtml(e.email || "")}${e.note ? `: ${escHtml(e.note)}` : ""}</li>`).join("");
   if (n("report_capped")) attention.push(`${n("report_capped")} reports hit the daily cap (raise DAILY_REPORTS if this is real traffic)`);
+  const vday = new Date(now - 86400000).toISOString().slice(0, 10);
+  const vis = await visitTotals(env, vday).catch(() => ({}));
+  const visRow = Object.keys(CHANNELS).filter((c) => vis[c]).map((c) =>
+    `${CHANNELS[c]}: ${c === "site" ? "" : `${vis[c].visit || 0} visits, `}${vis[c].install || 0} install clicks${vis[c].beta ? `, ${vis[c].beta} beta` : ""}`).join(" · ");
   const html = `<div style="font-family:system-ui,sans-serif;line-height:1.5">
 <h2 style="margin:0">Caretaker, last 24h</h2>
 ${attention.length ? `<p style="color:#b00"><b>Needs you:</b><br>${attention.join("<br>")}</p>` : "<p>Nothing needs you.</p>"}
@@ -172,6 +177,7 @@ ${attention.length ? `<p style="color:#b00"><b>Needs you:</b><br>${attention.joi
 <table border="1" cellpadding="4" style="border-collapse:collapse"><tr><th>Fix</th><th>Applied</th><th>Failed</th><th>Entities changed</th></tr>${fixRows}</table>
 <p>AI: ${ai.length} calls, ${Math.round(aiTokens / 1000)}k tokens, ~$${aiCost.toFixed(3)}${subs.comp ? ` · ${subs.comp} free owner key(s) not counted` : ""}</p>
 <p><b>Launch:</b> ${n("check")} health checks run · ${n("report")} AI reports written${n("report_capped") ? ` · <b>${n("report_capped")} hit the daily report cap</b>` : ""} · ${n("beta")} beta requests${betaRows ? `</p><ul>${betaRows}</ul><p style="margin:0">` : ""}</p>
+<p><b>Channels, ${vday}:</b> ${visRow || "no visits from bio links"}</p>
 <p>Update Radar data: ${radar ? `${escHtml(radar.latest)}, published ${radarAge}h ago` : "built-in copy (not published yet)"}</p></div>`;
   const subject = `${attention.length ? "⚠ " : ""}Caretaker: ${n("check")} checks, ${n("beta")} beta requests, ${subs.active} active`;
   return { subject, html, attention, subs, stats, ai: { calls: ai.length, tokens: aiTokens, cost_usd: aiCost }, counts: { signup: n("signup"), cancel: n("cancel"), checkin: n("checkin") } };
@@ -218,7 +224,7 @@ export function privacyPage(env) {
 <p><b>Stack Check</b> (Docker) works the same way: your API keys stay in your own <code>.env</code>, and it sends counts, versions and findings only. Media titles, library names, indexers, download clients, file paths, hostnames and usernames are dropped before anything is sent.</p>
 <p><b>Caretaker's agent</b> sends the AI what it reads while investigating (entity ids, states, settings, log lines, automation configs), with people's names, IPs, emails, MACs and URLs replaced by placeholders like <code>&lt;person1&gt;</code> first; the table that maps placeholders back stays in the add-on. Secrets are dropped. We don't store these conversations, only counts and costs. <b>Alert emails</b> say what kind of problem happened, never which device.</p>
 <p><b>AI providers:</b> reports and the agent use Google's Gemini API, with Anthropic's API as the backup. ${String(env.AI_BILLING || "").toLowerCase() === "on" ? "We use their paid APIs, which don't use what's sent to train models." : "While we're on Gemini's free tier, Google may use what's sent to improve its products, and its reviewers may read it. That's why everything is scrubbed first."}</p>
-<p><b>What we keep:</b> your email and subscription status (for as long as you subscribe), check results and fix outcomes (60 days), and Stripe's billing records. If you ask for a beta key, we keep that email and your note until the beta ends, only to reply to you. We don't sell data. Emails are sent through Resend; payments go through Stripe.</p>
+<p><b>What we keep:</b> your email and subscription status (for as long as you subscribe), check results and fix outcomes (60 days), and Stripe's billing records. If you ask for a beta key, we keep that email and your note until the beta ends, only to reply to you. We don't sell data. <b>On this website</b> we count how many people arrive from each of our social links and click install, as daily totals. No cookies, and nothing about you is stored for this. Emails are sent through Resend; payments go through Stripe.</p>
 <p><b>Delete your data:</b> cancel and email ${escHtml(env.BUILDS_EMAIL || "builds@spotty-connection.fun")}; we delete it within 30 days.</p>`);
 }
 

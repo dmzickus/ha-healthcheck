@@ -171,7 +171,10 @@ test("robots, sitemap, titles, canonical, install button, private reports noinde
   assert.match(up, /<link rel="canonical" href="https:\/\/check\.spotty-connection\.fun\/updates\/2026\.12">/);
   assert.match(up, /<meta name="description" content="All \d+ backward-incompatible changes in Home Assistant 2026\.12/);
   const home = await (await get(e, "/")).text();
-  assert.ok(home.includes("https://my.home-assistant.io/redirect/supervisor_addon/?addon=991a8bc5_ha_healthcheck&amp;repository_url=https%3A%2F%2Fgithub.com%2Fdmzickus%2Fha-healthcheck"));
+  // The button goes through /go/install (counts the click), which opens the add-on page in the visitor's own HA.
+  assert.ok(home.includes('class="btn" href="/go/install"'));
+  const inst = await worker.fetch(new Request("https://check.spotty-connection.fun/go/install"), env(), { waitUntil() {} });
+  assert.equal(inst.headers.get("location"), "https://my.home-assistant.io/redirect/supervisor_addon/?addon=991a8bc5_ha_healthcheck&repository_url=https%3A%2F%2Fgithub.com%2Fdmzickus%2Fha-healthcheck");
   assert.ok(home.includes('href="/updates"'));
   assert.ok(home.includes('id="caretaker"'));
   const rep = await get(e, "/r/00000000-0000-0000-0000-000000000000");

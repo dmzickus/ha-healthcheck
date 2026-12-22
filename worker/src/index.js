@@ -17,6 +17,7 @@ import { writeReport } from "./writer.js";
 import { betaOpen, betaForm, betaRequest } from "./beta.js";
 import { step as agentStep, notify as agentNotify } from "./agent.js";
 
+import { visitRoute, channel, count } from "./visits.js";
 import { verdicts, renderRadar, updatesPage } from "./radar.js";
 // Built-in copy of update-radar's site/radar-bundle.json (release-note data only); KV or URL copies win.
 import BUILTIN_BUNDLE from "./radar-bundle.js";
@@ -32,12 +33,14 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     try {
-      if (req.method === "GET" && url.pathname === "/") return html(landing(env));
+      if (req.method === "GET" && url.pathname === "/") return html(landing(env, channel(url.searchParams.get("from"))));
+      const vis = visitRoute(req, env, ctx, url, INSTALL_URL);
+      if (vis) return vis;
       if (req.method === "POST" && url.pathname === "/api/agent/step") return await agentStep(req, env, ctx);
       if (req.method === "POST" && url.pathname === "/api/agent/notify") return await agentNotify(req, env, ctx);
       const care = await caretakerRoute(req, env, ctx, url);
       if (care) return care;
-      if (req.method === "POST" && url.pathname === "/api/beta") return await betaRequest(req, env, ctx, page, esc);
+      if (req.method === "POST" && url.pathname === "/api/beta") return await betaRequest(req, env, ctx, page, esc, count);
       if (req.method === "POST" && url.pathname === "/api/submit") return await submit(req, env, ctx, url);
       if (req.method === "POST" && url.pathname === "/api/stripe-webhook") return await webhook(req, env, ctx, url);
       if (url.pathname === "/api/radar/bundle") {
@@ -349,7 +352,7 @@ async function bundleJson(env) {
 }
 
 const SITE = "https://check.spotty-connection.fun";
-const ROBOTS = `User-agent: *\nDisallow: /r/\nDisallow: /api/\nDisallow: /key\nSitemap: ${SITE}/sitemap.xml\n`;
+const ROBOTS = `User-agent: *\nDisallow: /r/\nDisallow: /api/\nDisallow: /key\nDisallow: /go/\nSitemap: ${SITE}/sitemap.xml\n`;
 
 async function sitemap(env) {
   const b = await radarBundle(env);
@@ -391,7 +394,7 @@ async function view(id, env) {
   return html(page(stack ? "Your Stack Check" : "Your Health Check", head + top + cta));
 }
 
-function landing(env = {}) {
+function landing(env = {}, from = null) {
   const builds = env.BUILDS_EMAIL || "builds@spotty-connection.fun";
   const beta = betaOpen(env);
   const buy = (link, label) => link ? `<a class="btn" href="${esc(link)}">${label}</a>` : `<small><a href="#beta">Free during the beta</a></small>`;
@@ -402,19 +405,19 @@ function landing(env = {}) {
   <div class="plan" id="caretaker"><h3>${PLANS.care.name}</h3>${price(PLANS.care.price)}<p>Weekly look-over and hourly problem alerts. Plans fixes and safe updates (Update Radar, backup first, health check after) that you approve. Every change is checked and undone if it doesn't work.</p>${buy(env.STRIPE_LINK_CARE, "Subscribe")}</div>
   <div class="plan"><h3>${PLANS.care_plus.name}</h3>${price(PLANS.care_plus.price)}<p>Everything in Caretaker, plus chat: ask why something happens, or have it build automations, scripts and dashboard views, shown as a diff before anything changes.</p>${buy(env.STRIPE_LINK_CARE_PLUS, "Subscribe")}</div>
   </div>
-  ${beta ? `<h3 id="beta">Try Caretaker free during the beta</h3><p>Caretaker and Caretaker+ are free while I test them with a small group. Ask for a key and I'll send one by hand. If you stay after the beta, you'll get a heads-up before any charge.</p>${betaForm()}` : ""}
+  ${beta ? `<h3 id="beta">Try Caretaker free during the beta</h3><p>Caretaker and Caretaker+ are free while I test them with a small group. Ask for a key and I'll send one by hand. If you stay after the beta, you'll get a heads-up before any charge.</p>${betaForm(from)}` : ""}
   <p><b>Want a person to do it?</b> Hands-on fixes and custom builds (ESP32 devices, bigger projects) are quoted separately: email <a href="mailto:${builds}">${builds}</a>.</p>
   <p><small>${env.STRIPE_PORTAL_LINK ? `<a href="${esc(env.STRIPE_PORTAL_LINK)}">Manage subscription</a> · ` : ""}<a href="/key">Lost your key?</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></small></p>
-  <p><small>Short HA tips: <a href="https://www.youtube.com/@spottyconnection">YouTube</a> · <a href="https://www.instagram.com/spottyconnection.fun/">Instagram</a></small></p>`;
-  return landingBase().replace("<!--pricing-->", pricing);
+  <p><small>Short HA tips: <a href="https://www.youtube.com/@spottyconnection">YouTube</a> · <a href="https://www.instagram.com/spottyconnection.fun/">Instagram</a> · <a href="https://www.tiktok.com/@spottyconnection">TikTok</a></small></p>`;
+  return landingBase(from).replace("<!--pricing-->", () => pricing);
 }
 
-function landingBase() {
+function landingBase(from) {
   return page("Caretaker for Home Assistant", `
   <h1>An AI caretaker for Home Assistant that asks before it touches anything.</h1>
   <p>It looks over your setup, finds what's broken, and makes a plan. You approve it, step by step if you like.
   It backs up first, checks every change actually worked, and undoes it if it didn't.</p>
-  <p><a class="btn" href="${esc(INSTALL_URL)}">Add to Home Assistant</a> <small>Free health check, no account needed.</small></p>
+  <p><a class="btn" href="/go/install${from ? `?from=${from}` : ""}">Add to Home Assistant</a> <small>Free health check, no account needed.</small></p>
   <p><small>Or add this repository by hand under Settings › Apps › App store › ⋮ › Repositories: <code>${REPO_URL}</code></small></p>
   <h2>Why not just point an AI at it?</h2>
   <p>You can: Home Assistant now lets AI apps change things directly, without asking first. Caretaker is the careful version:</p>
@@ -430,7 +433,7 @@ function landingBase() {
   <h2>Self-host Immich or Jellyfin in Docker?</h2>
   <p><b>Stack Check</b> is a free, open-source check for your Docker host: crash-looping containers, failed Immich jobs and
   missing database backups, broken Jellyfin plugins, open database ports, and whether the next image update has breaking changes.
-  <a href="https://github.com/dmzickus/ha-healthcheck/tree/main/stack_check">Set it up →</a></p><!--pricing-->`);
+  <a href="https://github.com/dmzickus/ha-healthcheck/tree/main/stack_check">Set it up →</a></p><!--pricing-->`, false, `<link rel="canonical" href="${SITE}/">`);
 }
 
 function page(title, body, refresh = false, head = "") {

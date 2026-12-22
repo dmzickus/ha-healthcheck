@@ -3,24 +3,26 @@
 // Nobody gets a key automatically: the owner reviews and mints one with POST /api/admin/keys.
 import { sendEmail } from "./caretaker.js";
 import { event } from "./ops.js";
+import { channel } from "./visits.js";
 
 const DAILY_CAP = 40;          // requests stored per day, across everyone
 const EMAIL_RE = /^[^\s@<>"']{1,64}@[^\s@<>"']{1,190}\.[a-z]{2,24}$/i;
 
 export const betaOpen = (env) => !env.STRIPE_LINK_CARE;
 
-export function betaForm() {
+export function betaForm(from = null) {
   return `<form class="beta" method="post" action="/api/beta">
   <label>Email <input type="email" name="email" required maxlength="254" autocomplete="email"></label>
   <label>What's annoying you about your setup? <small>(optional)</small>
   <textarea name="note" maxlength="500" rows="2"></textarea></label>
   <input type="text" name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+  ${from ? `<input type="hidden" name="from" value="${from}">` : ""}
   <button class="btn" type="submit">Request a beta key</button>
   <small>I read every request and send keys by hand. Your email is only used for this.</small>
 </form>`;
 }
 
-export async function betaRequest(req, env, ctx, page, esc) {
+export async function betaRequest(req, env, ctx, page, esc, count = () => {}) {
   const done = (msg, status = 200) => new Response(page("Caretaker beta", `<h1>Caretaker beta</h1><p>${msg}</p><p><a href="/">Back</a></p>`),
     { status, headers: { "content-type": "text/html; charset=utf-8" } });
   if (!betaOpen(env)) return done("The beta is closed: Caretaker is open for sign-ups now. See the plans on the home page.", 410);
@@ -38,6 +40,8 @@ export async function betaRequest(req, env, ctx, page, esc) {
   if (n >= DAILY_CAP) return done("Lots of requests today. Please try again tomorrow.", 429);
   await env.REPORTS.put(`beta-count:${day}`, String(n + 1), { expirationTtl: 3 * 86400 });
   await env.REPORTS.put(k, JSON.stringify({ email, note, at: new Date().toISOString() }));
+  // The channel is only added to a daily total, never stored with the email.
+  count(req, env, ctx, channel((f.get("from") || "").toString()) || "site", "beta");
   await event(env, "beta", { email, note: note.slice(0, 200) }).catch(() => {});
 
   if (env.OPS_EMAIL) {
