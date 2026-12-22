@@ -2,7 +2,7 @@
 // We keep daily totals per channel only: no cookies, no IPs, no user agents, nothing per person.
 //
 // D1 table visits(day, channel, kind, n), one atomic +1 per hit (KV reads can be a minute old, so it miscounts).
-// kind: visit (opened the short link), install (clicked "Add to Home Assistant"), beta (sent the beta form).
+// kind: visit (opened the short link, or came from that channel), install (clicked "Add to Home Assistant"), beta (sent the beta form).
 // CREATE TABLE visits (day TEXT NOT NULL, channel TEXT NOT NULL, kind TEXT NOT NULL,
 //   n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, channel, kind)) WITHOUT ROWID;
 
@@ -15,6 +15,27 @@ export async function bump(env, ch, kind, now = Date.now()) {
   if (!env.VISITS) return;
   await env.VISITS.prepare("INSERT INTO visits (day, channel, kind, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (day, channel, kind) DO UPDATE SET n = n + 1")
     .bind(new Date(now).toISOString().slice(0, 10), ch, kind).run();
+}
+
+// People who open the plain address from a channel's app or site: tell the channel from the referring site
+// or the app's built-in browser. Only the channel's name is counted; neither header is stored.
+const REF = { yt: /(^|\.)youtube\.com$|^youtu\.be$|^com\.google\.android\.youtube$/, ig: /(^|\.)instagram\.com$|^com\.instagram\.android$/,
+  tt: /(^|\.)tiktok\.com$/, ha: /^community\.home-assistant\.io$/ };
+export function guess(req) {
+  let host = "";
+  try { host = new URL(req.headers.get("referer") || "").hostname.toLowerCase(); } catch { /* none */ }
+  for (const ch of Object.keys(REF)) if (REF[ch].test(host)) return ch;
+  const ua = req.headers.get("user-agent") || "";
+  return /\bInstagram \d/.test(ua) ? "ig" : /musical_ly|BytedanceWebview|\btrill_\d|TikTok/i.test(ua) ? "tt" : null;
+}
+
+// The home page. /?from=yt was already counted by /yt.
+export function homeChannel(req, env, ctx, url) {
+  const from = channel(url.searchParams.get("from"));
+  if (from) return from;
+  const ch = guess(req);
+  if (ch) count(req, env, ctx, ch, "visit");
+  return ch;
 }
 
 // Counting must never slow down or break a page.

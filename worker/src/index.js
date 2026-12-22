@@ -17,7 +17,7 @@ import { writeReport } from "./writer.js";
 import { betaOpen, betaForm, betaRequest } from "./beta.js";
 import { step as agentStep, notify as agentNotify } from "./agent.js";
 
-import { visitRoute, channel, count } from "./visits.js";
+import { visitRoute, homeChannel, count } from "./visits.js";
 import { verdicts, renderRadar, updatesPage } from "./radar.js";
 // Built-in copy of update-radar's site/radar-bundle.json (release-note data only); KV or URL copies win.
 import BUILTIN_BUNDLE from "./radar-bundle.js";
@@ -33,7 +33,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     try {
-      if (req.method === "GET" && url.pathname === "/") return html(landing(env, channel(url.searchParams.get("from"))));
+      if (req.method === "GET" && url.pathname === "/") return html(landing(env, homeChannel(req, env, ctx, url)));
       const vis = visitRoute(req, env, ctx, url, INSTALL_URL);
       if (vis) return vis;
       if (req.method === "POST" && url.pathname === "/api/agent/step") return await agentStep(req, env, ctx);

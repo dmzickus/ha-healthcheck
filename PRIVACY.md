@@ -36,7 +36,8 @@ the add-on's **Release alerts** option.
 The collector is open source: read `ha_healthcheck/healthcheck/` to verify all of this.
 
 **The website** (`check.spotty-connection.fun`) keeps daily totals of how many people arrive from each
-of our social links, click install, or send the beta form. Totals only: no cookies, and no IP address,
+of our social channels (told by the link, the referring site or the app it was opened in), click install,
+or send the beta form. Totals only: no cookies, and no IP address,
 browser details or email is stored with them (`worker/src/visits.js`).
 
 ## Caretaker (subscription)

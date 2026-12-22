@@ -21,8 +21,9 @@ function mkEnv(extra = {}) {
   }, ...extra };
 }
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)";
-async function hit(env, path, { method = "GET", ua = UA, body } = {}) {
+async function hit(env, path, { method = "GET", ua = UA, body, ref } = {}) {
   const jobs = []; const headers = ua === null ? {} : { "user-agent": ua };
+  if (ref) headers.referer = ref;
   const res = await worker.fetch(new Request("https://check.spotty-connection.fun" + path, { method, headers, body }), env, { waitUntil: (p) => jobs.push(p) });
   await Promise.all(jobs); return res;
 }
@@ -82,4 +83,21 @@ test("digest shows yesterday's channels", async () => {
   for (let i = 0; i < 2; i++) await bump(env, "tt", "install", now - 86400000);
   assert.match((await digest(env, now)).html, /TikTok: 7 visits, 2 install clicks/);
   assert.match((await digest(mkEnv(), now)).html, /no visits from bio links/);
+});
+test("the plain address is counted by channel from the referrer or the app", async () => {
+  const env = mkEnv();
+  for (const ref of ["https://www.youtube.com/", "https://m.youtube.com/@x", "android-app://com.google.android.youtube/"]) await hit(env, "/", { ref });
+  await hit(env, "/", { ref: "https://l.instagram.com/" });
+  await hit(env, "/", { ua: UA + " Mobile/15E148 Instagram 400.0.0.1 (iPhone17,1)" });
+  await hit(env, "/", { ua: UA + " musical_ly_38.0.0 BytedanceWebview/d8a21c6" });
+  await hit(env, "/", { ref: "https://community.home-assistant.io/" });
+  assert.deepEqual(await visitTotals(env, day), { yt: { visit: 3 }, ig: { visit: 2 }, tt: { visit: 1 }, ha: { visit: 1 } });
+  assert.match(await (await hit(env, "/", { ref: "https://www.youtube.com/" })).text(), /go\/install\?from=yt/);
+});
+test("look-alikes, direct visits and already counted links add nothing", async () => {
+  const env = mkEnv();
+  for (const ref of [undefined, "https://notyoutube.com/", "https://youtube.com.evil.example/", "garbage", "https://check.spotty-connection.fun/privacy"]) await hit(env, "/", { ref });
+  await hit(env, "/?from=yt", { ref: "https://www.youtube.com/" });
+  await hit(env, "/", { ua: "facebookexternalhit/1.1", ref: "https://l.instagram.com/" });
+  assert.deepEqual(await visitTotals(env, day), {});
 });
