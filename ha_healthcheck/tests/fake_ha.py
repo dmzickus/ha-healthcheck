@@ -101,6 +101,11 @@ class FakeHA:
                 return True, [{"domain": e["domain"], "is_built_in": True} for e in s["entries"]]
             if t == "config/auth/list":
                 return True, [{"id": "u1", "is_owner": True, "group_ids": ["system-admin"], "system_generated": False}]
+            if t in ("marketplace/repositories/list", "marketplace/repositories/removed", "update/release_notes") and "store" in s:
+                if t == "update/release_notes":
+                    s["log_reads"] = s.get("log_reads", []) + [msg["entity_id"]]
+                    return True, s["store"]["notes"].get(msg["entity_id"])
+                return True, copy.deepcopy(s["store"]["repos" if t.endswith("list") else "removed"])
             if t == "search/related":
                 return True, copy.deepcopy(s["related"].get(msg.get("item_id"), {}))
             if t == "lovelace/dashboards/list":
@@ -225,9 +230,13 @@ class FakeHA:
                         if not s:
                             return self._json({"message": "not found"}, 400)
                         at = s.setdefault("attributes", {})
-                        at["installed_version"] = at.get("latest_version")
-                        s["state"] = "off"
-                        ha.s["log"].append(("install", body["entity_id"], bool(body.get("backup"))))
+                        # Real Home Assistant refuses a backup the entity can't make (BACKUP = 8).
+                        if body.get("backup") and isinstance(at.get("supported_features"), int) and not at["supported_features"] & 8:
+                            return self._json({"message": "backup_not_supported"}, 500)
+                        at["installed_version"] = body.get("version") or at.get("latest_version")
+                        s["state"] = "off" if at["installed_version"] == at.get("latest_version") else "on"
+                        ha.s["log"].append(("install", body["entity_id"], bool(body.get("backup")))
+                                           + ((body["version"],) if body.get("version") else ()))
                         for eid in ha.s.get("break_on_update", []):
                             for e in ha.s["entries"]:
                                 if e["entry_id"] == eid:

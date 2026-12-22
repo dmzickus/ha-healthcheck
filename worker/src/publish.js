@@ -96,6 +96,65 @@ export function validateBundle(b) {
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
 
+// Custom integrations and cards (update-radar radar/projects.py): same auth, its own key.
+export const MAX_PROJECTS = 1_200_000;
+const REPO = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
+const HA_VER = /^20\d\d\.\d{1,2}(\.\d{1,2})?$/;
+const DATE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+
+export function validateProjects(b) {
+  if (!b || typeof b !== "object" || Array.isArray(b) || !b.projects || typeof b.projects !== "object" || Array.isArray(b.projects)) return null;
+  const entries = Object.entries(b.projects);
+  if (!entries.length || entries.length > 2000) return null;
+  const projects = {};
+  for (const [repo, p] of entries) {
+    if (!REPO.test(repo) || !p || !Array.isArray(p.versions) || p.versions.length > 12) return null;
+    projects[repo] = { versions: p.versions.map((v) => {
+      if (!v || typeof v.v !== "string" || !v.v) throw new Error("version");
+      // Shown as text on people's own Home Assistant. No markup or links, whatever the notes said.
+      const summary = typeof v.summary === "string" && !/[<>]|https?:|www\./i.test(v.summary) ? v.summary.slice(0, 240) : "";
+      return { v: v.v.slice(0, 60), published: DATE.test(v.published || "") ? v.published : null, usable: v.usable === true,
+        breaking: v.breaking === true, min_ha: HA_VER.test(v.min_ha || "") ? v.min_ha : null, summary };
+    }) };
+  }
+  return { schema: 1, generated: typeof b.generated === "string" ? b.generated.slice(0, 40) : "", projects };
+}
+
+async function authorized(req, env, opts) {
+  const m = (req.headers.get("authorization") || "").match(/^Bearer (\S+)$/);
+  try {
+    return await verifyGithubOidc(m && m[1], {
+      aud: env.RADAR_OIDC_AUD || "https://check.spotty-connection.fun", repoId: env.RADAR_REPO_ID, ownerId: env.RADAR_OWNER_ID,
+    }, opts);
+  } catch (e) {
+    console.warn("radar publish rejected:", e.message);
+    return null;
+  }
+}
+
+// POST /api/radar/projects
+export async function publishProjects(req, env, opts = {}) {
+  if (!env.RADAR_REPO_ID || !env.RADAR_OWNER_ID) return json({ error: "Publishing isn't configured" }, 503);
+  if (!(await authorized(req, env, opts))) return json({ error: "Unauthorized" }, 401);
+  if (Number(req.headers.get("content-length") || 0) > MAX_PROJECTS) return json({ error: "Too large" }, 413);
+  const text = await req.text();
+  if (text.length > MAX_PROJECTS) return json({ error: "Too large" }, 413);
+  let list = null;
+  try { list = validateProjects(JSON.parse(text)); } catch { /* bad JSON or a bad version */ }
+  if (!list) return json({ error: "Bad list" }, 400);
+  await env.REPORTS.put("radar:projects", JSON.stringify(list));
+  return json({ ok: true, projects: Object.keys(list.projects).length });
+}
+
+// GET /api/radar/projects: the whole list, the same for everyone. Nobody has to say what they run.
+// UPDATE_RADAR_PAID="1" turns the free/paid split on in the add-on; empty = everything free (beta).
+export async function projectsJson(env) {
+  const stored = await env.REPORTS.get("radar:projects");
+  if (!stored) return json({ error: "No project data yet" }, 404);
+  const body = `{"paid_split":${env.UPDATE_RADAR_PAID === "1"},${stored.slice(1)}`;   // stored text starts with "{"
+  return new Response(body, { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" } });
+}
+
 // POST /api/radar/bundle
 export async function publishBundle(req, env, opts = {}) {
   if (!env.RADAR_REPO_ID || !env.RADAR_OWNER_ID) return json({ error: "Publishing isn't configured" }, 503);

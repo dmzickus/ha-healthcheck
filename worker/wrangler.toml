@@ -27,6 +27,7 @@ STRIPE_PORTAL_LINK = ""         # Stripe customer portal login link (cancel/bill
 OPS_EMAIL = "dmzickus@wpi.edu"  # breaker alerts + daily digest
 DIGEST_HOUR_UTC = "13"          # 8am Eastern
 BUILDS_EMAIL = "builds@spotty-connection.fun"
+UPDATE_RADAR_PAID = ""          # "1" = alerts, update order and installs for custom integrations need Caretaker; "" = all free (beta)
 RADAR_BUNDLE_URL = ""           # optional pull source; normally update-radar pushes instead (below)
 # update-radar's Release watch Action POSTs radar-bundle.json to /api/radar/bundle after every run.
 # It proves who it is with a GitHub OIDC token, checked against these ids (not secrets; ids survive renames).

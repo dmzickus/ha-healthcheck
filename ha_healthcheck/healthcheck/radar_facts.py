@@ -68,6 +68,17 @@ def facts(raw: dict) -> dict:
     }
 
 
+def shareable(sec: dict) -> dict:
+    """What may leave this machine. The set of custom integrations can identify someone, so only yes/no goes out,
+    and their names are taken out of the integration list. If Home Assistant didn't say which ones are custom,
+    no integration names are sent at all."""
+    f = dict(sec["facts"])
+    custom = f.get("custom_integrations")
+    f["integrations"] = [] if custom is None else [d for d in f.get("integrations") or [] if d not in set(custom)]
+    f["custom_integrations"] = None if custom is None else bool(custom)
+    return {**sec, "facts": f}
+
+
 def config_checks(config_dir: str | None) -> dict | None:
     """Run Update Radar's YAML/dashboard checks locally. Only file:line + a fixed message leave."""
     if not config_dir or not os.path.isdir(config_dir):

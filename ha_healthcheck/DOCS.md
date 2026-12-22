@@ -10,6 +10,16 @@ would be sent before anything leaves your network. **Send** gets your report wit
 notification listing which breaking changes affect *your* setup. Only public release notes are
 downloaded; the matching happens here.
 
+## Will an update break my setup?
+
+Open the app's page to see every custom integration and dashboard card with an update waiting:
+
+- **Safe**: the notes for every version in between were readable, and nothing in them looks like it needs you.
+- **Read this first**: a breaking change, a big version jump, an archived project, or no usable notes.
+- **Wait**: out for less than 2 days, needs a newer Home Assistant, or pulled for security reasons.
+
+It installs nothing, and this check never sends which projects you have. Safe isn't a promise: back up first.
+
 ## Caretaker (free beta)
 
 Caretaker is free during the beta: request a key at https://check.spotty-connection.fun/#beta.

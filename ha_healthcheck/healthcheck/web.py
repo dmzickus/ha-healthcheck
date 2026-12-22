@@ -16,6 +16,9 @@ body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0
 button{font-size:1rem;padding:.6rem 1.1rem;border-radius:8px;border:0;background:#0b6bcb;color:#fff;cursor:pointer;margin-right:.5rem}
 button.alt{background:#e8e8ed;color:#1d1d1f} button:disabled{opacity:.5}
 pre{background:#f5f5f7;padding:1rem;border-radius:8px;max-height:420px;overflow:auto;font-size:.8rem}
+.up{border:1px solid #ddd;border-left:5px solid;border-radius:8px;padding:.7rem 1rem;margin:.6rem 0;overflow-wrap:anywhere}
+.up.safe{border-left-color:#1a7f37}.up.read{border-left-color:#bc6c00}.up.wait{border-left-color:#cf222e}
+.tag{font-weight:600}.safe .tag{color:#1a7f37}.read .tag{color:#9a5700}.wait .tag{color:#cf222e}.up p{margin:.3rem 0}.up ul{margin:.3rem 0;padding-left:1.2rem}
 .note{background:#eef6ff;padding:.8rem 1rem;border-radius:8px}.hide{display:none}
 </style></head><body>
 <h1>HA Health Check</h1>
@@ -31,6 +34,9 @@ pre{background:#f5f5f7;padding:1rem;border-radius:8px;max-height:420px;overflow:
   <button class="alt" onclick="location.href='basic'">Free offline report</button>
 </div>
 <div id="result"></div>
+<h2>Will an update break my setup?</h2>
+<p><small>Your custom integrations and dashboard cards. Checked on this device. This list isn’t sent anywhere.</small></p>
+<div id="ups" aria-live="polite"><p>Checking…</p></div>
 <h2>Caretaker agent</h2>
 <div id="agent"><p>Loading…</p></div>
 <h2>Caretaker</h2>
@@ -58,6 +64,22 @@ async function care(){ const j=await (await fetch('caretaker')).json(); const c=
   const n=$('cnow'); if(n) n.onclick=async()=>{n.disabled=true;n.textContent='Checking…';await fetch('care-check',{method:'POST'});care();}; }
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 care();
+
+async function ups(){ const c=$('ups'); let j; try{j=await (await fetch('updates')).json();}catch(e){j={error:'Couldn’t load the list.'};}
+  if(j.error){c.innerHTML='<p class="note">'+esc(j.error)+'</p>';return;}
+  const link=u=>/^https:\\/\\/github\\.com\\//.test(u||'')?' <a target="_blank" rel="noopener noreferrer" href="'+esc(u)+'">Release notes</a>':'';
+  let h=j.updates.length?'':'<p>All '+j.installed+' are up to date.</p>';
+  j.updates.forEach(u=>{const v=['safe','read','wait'].includes(u.verdict)?u.verdict:'read';
+    h+='<div class="up '+v+'"><span class="tag">'+esc(u.label)+'</span> · <b>'+esc(u.name)+'</b> <small>'+esc(u.installed)+' → '+esc(u.latest)+'</small><p>'+esc(u.why)+link(u.url)+'</p>';
+    const more=(u.reasons||[]).slice(1); if(more.length||(u.quotes||[]).length){h+='<ul>'+more.map(r=>'<li>'+esc(r.text)+'</li>').join('')+(u.quotes||[]).map(q=>'<li><small>From the notes: '+esc(q)+'</small></li>').join('')+'</ul>';}
+    if((u.changes||[]).length) h+='<p><small>What changed (AI summary): '+u.changes.map(x=>'<b>'+esc(x.v)+'</b> '+esc(x.text)).join(' · ')+'</small></p>';
+    h+='</div>';});
+  if((j.order||[]).length>1){const n={};j.updates.forEach(u=>n[u.repo]=u.name);h+='<p><b>Careful order:</b> '+j.order.map(r=>esc(n[r]||r)).join(' → ')+'</p>';}
+  if(j.skipped) h+='<p><small>'+j.skipped+' skipped by you.</small></p>';
+  if((j.warnings||[]).length) h+='<h3>Installed, worth knowing</h3><ul>'+j.warnings.map(w=>'<li><b>'+esc(w.name)+'</b>: '+esc(w.text)+'</li>').join('')+'</ul>';
+  h+='<p><small>Safe means the notes for every version were readable and nothing in them looks like it needs you. It isn’t a promise: make a backup first.</small></p>';
+  c.innerHTML=h; }
+ups();
 
 const LABEL={create_backup:"Make a backup",reload_integration:"Reload an integration",set_entity:"Change entity settings",remove_orphan_entities:"Remove leftover entities",upsert_automation:"Automation",upsert_script:"Script",upsert_dashboard_view:"Dashboard view",install_update:"Install an update"};
 const RISK={none:"#1a7f37",low:"#9a6700",medium:"#bc4c00",high:"#cf222e"};
@@ -157,6 +179,14 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "agent":
             from . import agent
             self._json({"enabled": bool(care_key()), "mode": agent.mode(), "session": agent.current()})
+        elif path == "updates":
+            try:
+                from .agent_tools import HA
+                from .updates import check
+                self._json(check(HA()))
+            except Exception as e:
+                traceback.print_exc()
+                self._json({"error": f"Couldn't read your updates: {type(e).__name__}", "updates": [], "warnings": []})
         elif path == "basic" and STATE["payload"]:
             self._send(200, basic_report(STATE["payload"]).encode(), "text/markdown; charset=utf-8")
         else:

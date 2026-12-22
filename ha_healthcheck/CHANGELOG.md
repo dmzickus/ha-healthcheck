@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+
+- New: **Will an update break my setup?** Safe / Read this first / Wait for every custom integration and dashboard card with an update waiting, with the reason and a link to the notes. Worked out on your device.
+- Privacy: the Health Check no longer sends which custom integrations you have, only whether you have any.
+- Fixed: Caretaker couldn't install updates for custom integrations, cards and most device firmware (Home Assistant refuses a built-in backup for those). It now makes a full backup first, and can put the old version of a custom integration or card back.
+- Caretaker won't install a custom integration or card while Update Radar says Wait, unless you tell it to.
+
 ## 0.9.7
 
 - Plans say what an entity change does in plain words ("Disable 1 entity: light.x") instead of internal field names.

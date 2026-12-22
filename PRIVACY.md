@@ -8,12 +8,27 @@ unavailable), and for each finding a title, short detail, and suggested fix. Det
 entity IDs and integration names (for example `light.kitchen_lights`) so the report can be specific.
 
 **Sent for the "safe to update?" check (Update Radar):** anonymous setup facts only: HA version,
-install type, country, integration domains in use, how many entities per domain, which device
-classes exist (health-related ones, like blood glucose, are never sent), which integrations have multi-outlet devices, custom integration domains, whether
+install type, country, built-in integration domains in use, how many entities per domain, which device
+classes exist (health-related ones, like blood glucose, are never sent), which integrations have multi-outlet devices, **whether** you
+have any custom integrations (yes/no, never which ones, since the exact set can identify someone), whether
 any non-admin user exists (yes/no, no names), installed app names, and whether you use YAML.
 Your YAML files and dashboards are scanned **on your machine**; only `file:line` plus a fixed
 message per match is sent (for example `automations.yaml:42 sun trigger with offset...`), never
 file contents. The add-on reads your config folder read-only for this.
+
+A custom integration can still be named in a *finding* if something is wrong with it (for example
+"localtuya failed to start"). You see every finding before you press Send.
+
+**"Will an update break my setup?" (custom integrations and dashboard cards):** worked out on your
+machine. The add-on asks your own Home Assistant which community projects you have, which updates
+are waiting, and for their release notes (Home Assistant gets those from GitHub itself). It also
+downloads one public file, `check.spotty-connection.fun/api/radar/projects`, with short summaries
+for popular projects. **That request is all that leaves:** it's the same file for everyone and doesn't
+say what you have installed (like any web request, the server sees your IP address and the add-on
+version). It's downloaded when you open the add-on's page or have Caretaker plan an update. When each
+version first showed up is remembered in a file on your machine. If your project isn't in the
+public file, you still get a verdict, just no summary. The summaries are written by Google's Gemini
+from public release notes; nothing about you is involved.
 
 **How:** everything is collected and analysed on your own machine. Before any upload you see the
 exact JSON. You can also download it, or generate a free offline report and send nothing.
@@ -42,14 +57,22 @@ browser details or email is stored with them (`worker/src/visits.js`).
 
 ## Caretaker (subscription)
 
-**What changes in your home:** only these four kinds of fix, and only after you approve each one
-(by email or in the sidebar): make a backup, reload a stuck integration, remove entities that no
-longer exist and nothing uses, disable entities that have been dead for 14+ days (undoable).
+**What can change in your home:** only these kinds of step, and only after you approve them: make a
+backup, reload an integration, change entity settings (disable, hide, rename, move to an area), remove
+entities that no longer exist and nothing uses, create or edit an automation, script or dashboard view
+(you see the exact difference first), and install an update after a backup. If you choose the
+`auto_safe` option, plans made only of backups and reloads run without asking.
 
-**Who decides:** the add-on proposes fixes and keeps their targets (integration IDs, entity lists)
-on your machine. The server only sees each fix's title and an ID, and can only answer "approved"
-for an ID your add-on proposed. It cannot add or change fixes. Right before applying, the add-on
-re-checks each fix and skips anything that's no longer needed.
+**The agent (AI):** while it looks into something it sends what it reads to our server and on to the
+AI provider named above: entity IDs, states, settings, log lines, automation configs, and the names
+of your integrations and waiting updates, **including custom ones**. People's names, IP and MAC
+addresses, emails and URLs are replaced with placeholders like `<person1>` first, and the table that maps
+them back stays on your machine. We don't store these conversations, only counts and costs. The agent runs
+when you ask it to, for its weekly look-over, and when problem alerts find something new.
+
+**Weekly check approvals by email:** for these the add-on keeps each fix's targets on your machine.
+The server only sees its title and an ID, and can only answer "approved" for an ID your add-on
+proposed. Right before any step runs, the add-on checks again that it's still needed.
 
 **What's sent weekly:** the same findings as the Health Check, plus the titles of proposed fixes.
 Stored for 60 days. Your email is used only for the weekly check and approval emails.

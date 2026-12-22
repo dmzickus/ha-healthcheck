@@ -529,8 +529,32 @@ def _w_upsert(kind):
     return check, preview, run, verify
 
 
+F_SPECIFIC, F_BACKUP = 2, 8      # Home Assistant's UpdateEntityFeature bits
+
+
+def _community(ha, entity_id):
+    """Update Radar's row for a custom integration or card, or None if this update isn't one (or can't be checked)."""
+    if not str(((_states(ha).get(entity_id) or {}).get("attributes") or {}).get("release_url") or "").startswith("https://github.com/"):
+        return None
+    if (_registry(ha).get(entity_id) or {}).get("platform") not in ("marketplace", "hacs"):
+        return None
+    from . import updates
+    row = next((r for r in updates.check(ha)["updates"] if r["entity_id"] == entity_id), None)
+    return row or {"verdict": "read", "label": "Read this first", "why": "Couldn't check the release notes.", "url": None}
+
+
+def _backup_now(ha, seconds=15 * 60):
+    """Make a backup and wait until it's really finished. Raises if it isn't, so nothing gets updated without one."""
+    last = lambda: (ha.ws({"type": "backup/info"}) or {}).get("last_completed_automatic_backup")  # noqa: E731
+    before = last()
+    ha.ws({"type": "backup/generate_with_automatic_settings"})
+    if not _wait(lambda: last() not in (None, before), seconds, 5):
+        raise RuntimeError("the backup didn't finish, so the update wasn't started")
+
+
 def _w_install_update():
-    """Install one pending update with a backup, then compare health. Core updates must pass Update Radar."""
+    """Install one pending update with a backup, then compare health. Core updates must pass Update Radar,
+    and so must custom integrations and cards."""
     def check(ha, a):
         eid = _eid(a.get("entity_id"))
         if not eid.startswith("update."):
@@ -551,7 +575,11 @@ def _w_install_update():
             return False, "an install is already running", None
         snap = {"title": at.get("title") or eid, "from": at.get("installed_version"), "to": at.get("latest_version"),
                 "core": eid == "update.home_assistant_core_update", "radar": None, "before": _health(ha),
-                "summary": str(at.get("release_summary") or "")[:300]}
+                "summary": str(at.get("release_summary") or "")[:300], "community": None,
+                # Marketplace projects and most firmware can't back up on their own: Home Assistant refuses the
+                # install if asked. Those get a full backup first instead.
+                "own_backup": not isinstance(at.get("supported_features"), int) or bool(at["supported_features"] & F_BACKUP),
+                "can_go_back": isinstance(at.get("supported_features"), int) and bool(at["supported_features"] & F_SPECIFIC)}
         if snap["core"]:
             try:
                 r = _radar(ha, snap["to"], from_version=snap["from"])
@@ -564,12 +592,25 @@ def _w_install_update():
                 if snap["radar"]["fix_first"] and not a.get("accept_flagged"):
                     return False, ("Update Radar says these break your setup; fix them first: "
                                    + "; ".join(snap["radar"]["fix_first"][:5])), None
+        else:
+            snap["community"] = _community(ha, eid)
+            c = snap["community"]
+            if c and c["verdict"] == "wait" and not a.get("accept_flagged"):
+                return False, f"Update Radar says wait: {c['why']}", None
         return True, "", snap
 
     def preview(a, s):
         lines = [f"Update {s['title']} from {s['from']} to {s['to']}. A backup is made first (it's how you roll back)."]
         if s["summary"]:
             lines.append(f"Release notes: {s['summary']}")
+        c = s.get("community")
+        if c:
+            lines.append(f"Update Radar: {c['label']}. {c['why']}")
+            lines += [f"  - from the notes: {q}" for q in (c.get("quotes") or [])[:4]]
+            if c.get("url"):
+                lines.append(f"Release notes: {c['url']}")
+            if s["can_go_back"]:
+                lines.append(f"Undo puts version {s['from']} back.")
         if s["core"]:
             r = s["radar"]
             if not r:
@@ -587,6 +628,12 @@ def _w_install_update():
         return "\n".join(lines)
 
     def run(ha, a, s):
+        if not s["own_backup"]:
+            _backup_now(ha)
+            ha.post("/api/services/update/install", {"entity_id": a["entity_id"]})
+            if s["community"] and s["can_go_back"]:
+                return {"tool": "install_update", "entity_id": a["entity_id"], "version": s["from"]}
+            return None
         try:
             ha.post("/api/services/update/install", {"entity_id": a["entity_id"], "backup": True})
         except Exception as e:
@@ -607,6 +654,8 @@ def _w_install_update():
             return False, f"still not on {s['to']} after waiting; check Settings → System → Updates"
         _wait(lambda: False, 120 if s["core"] else 30, 10)   # let integrations finish starting
         after = _health(ha)
+        restart = s["community"] and any(r.get("status") == "pending-restart" and r.get("installed_version") == s["to"]
+                                         for r in _store(ha))
         broke = [s["before"]["titles"].get(e, e) for e in s["before"]["loaded"] if e not in after["loaded"]]
         worse = after["unavailable"] - s["before"]["unavailable"]
         if broke or worse > 10:
@@ -617,8 +666,19 @@ def _w_install_update():
                 why.append(f"{worse} more entities unavailable")
             return False, ("updated, but " + "; ".join(why) + ". To roll back: Settings → System → Backups, restore the "
                            "backup made just before this update.")
+        if restart:
+            return True, (f"{s['to']} is downloaded. Restart Home Assistant to start using it; until then the old version "
+                          "keeps running, so this can't tell yet whether the new one works")
         return True, f"on {s['to']}; all {len(s['before']['loaded'])} integrations still load"
     return check, preview, run, verify
+
+
+def _store(ha):
+    for store in ("marketplace", "hacs"):
+        got = ha.ws_many([{"type": f"{store}/repositories/list"}])[0]
+        if isinstance(got, list):
+            return [r for r in got if isinstance(r, dict) and r.get("installed")]
+    return []
 
 
 def _w_dashboard_view():
@@ -669,7 +729,9 @@ def _w_dashboard_view():
 def undo(ha, rec):
     """Put back what a step changed. Raises if it can't."""
     t = rec.get("tool")
-    if t == "set_entity":
+    if t == "install_update":
+        ha.post("/api/services/update/install", {"entity_id": rec["entity_id"], "version": rec["version"]})
+    elif t == "set_entity":
         for e, before in rec["before"].items():
             ha.ws({"type": "config/entity_registry/update", "entity_id": e, **before})
     elif t == "upsert_dashboard_view":
@@ -718,7 +780,8 @@ WRITE = {
                               "(dashboard = url_path, empty for the default). Owner sees a diff; undo restores the dashboard.",
                               {"dashboard": "str?", "view": "dict"}),
     "install_update": (_w_install_update(), "high", "Install one pending update (update.* entity) with a backup first, then compare health. "
-                       "Core updates are refused while Update Radar has fix-first items unless accept_flagged is true.",
+                       "Core updates are refused while Update Radar has fix-first items, and custom integrations or cards while it says "
+                       "Wait, unless accept_flagged is true.",
                        {"entity_id": "str", "accept_flagged": "bool?"}),
 }
 
