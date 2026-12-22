@@ -266,6 +266,15 @@ class Live(unittest.TestCase):
         self.assertEqual(r["updates"][0]["verdict"], "safe")
         self.assertFalse(r["summaries"])
 
+    def test_notes_come_wrapped_or_plain(self):
+        """0.10.0 only understood plain text, so on a real 2026.12 every project looked like it had no notes."""
+        self.store(repo("a/one"), notes={"a/one": ha_notes(("1.1.0", GOOD))})
+        self.assertEqual(self.check()["updates"][0]["verdict"], "safe")
+        self.ha.s["store"]["old_notes"] = True
+        self.assertEqual(self.check()["updates"][0]["verdict"], "safe")
+        self.assertIsNone(U.notes_text({"release_notes": None}))
+        self.assertIsNone(U.notes_text(["x"]))
+
     def test_no_store(self):
         self.assertIn("No Marketplace", self.check()["error"])
 

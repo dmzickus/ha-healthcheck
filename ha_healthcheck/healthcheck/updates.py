@@ -98,6 +98,13 @@ def _when(v) -> float | None:
         return None
 
 
+def notes_text(result) -> str | None:
+    """What update/release_notes answers: {"release_notes", "messages"} on current Home Assistant, plain text on older ones."""
+    if isinstance(result, dict):
+        result = result.get("release_notes")
+    return result if isinstance(result, str) else None
+
+
 def _entity_for(full_name: str, states: list) -> dict | None:
     want = f"https://github.com/{full_name}".lower()
     for s in states:
@@ -217,9 +224,9 @@ def check(ha, *, fetch=None, now: float | None = None, seen_path: Path | None = 
     got = dict(zip(ask, ha.ws_many([{"type": "update/release_notes", "entity_id": e} for e in ask]) if ask else []))
     rows = []
     for r, e in zip(pending, entities):
-        notes = got.get(e)
+        notes = notes_text(got.get(e))
         try:
-            rows.append({**assess(r, notes if isinstance(notes, str) else None, shared, removed, st, data["ha_version"], now), "entity_id": e})
+            rows.append({**assess(r, notes, shared, removed, st, data["ha_version"], now), "entity_id": e})
         except Exception as x:   # one odd project must not hide the others, and never reads as Safe
             print(f"[updates] {r.get('full_name')}: {x!r}", flush=True)
             why = "Couldn't check this one."

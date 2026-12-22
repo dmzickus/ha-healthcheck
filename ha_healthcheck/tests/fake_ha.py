@@ -111,7 +111,9 @@ class FakeHA:
             if t in ("marketplace/repositories/list", "marketplace/repositories/removed", "update/release_notes") and "store" in s:
                 if t == "update/release_notes":
                     s["log_reads"] = s.get("log_reads", []) + [msg["entity_id"]]
-                    return True, s["store"]["notes"].get(msg["entity_id"])
+                    text = s["store"]["notes"].get(msg["entity_id"])
+                    # Home Assistant 2026.12 wraps the notes; older ones sent the text itself.
+                    return True, text if s["store"].get("old_notes") else {"release_notes": text, "messages": []}
                 return True, copy.deepcopy(s["store"]["repos" if t.endswith("list") else "removed"])
             if t == "search/related":
                 return True, copy.deepcopy(s["related"].get(msg.get("item_id"), {}))

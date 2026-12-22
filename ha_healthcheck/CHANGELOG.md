@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- Fixed: "Will an update break my setup?" couldn't read release notes on current Home Assistant, so projects outside the shared list always said "No usable notes".
+
 ## 0.11.0
 
 - New check: **broken references.** Finds automations, scripts and dashboards that use an entity, device or action that no longer exists, and suggests the new name when it's obvious. Caretaker sees these too and can plan the fix.
