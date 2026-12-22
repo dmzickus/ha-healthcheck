@@ -38,6 +38,12 @@ pre{background:#f5f5f7;padding:1rem;border-radius:8px;max-height:420px;overflow:
 <h2>Will an update break my setup?</h2>
 <p><small>Your custom integrations and dashboard cards. Checked on this device. This list isn’t sent anywhere.</small></p>
 <div id="ups" aria-live="polite"><p>Checking…</p></div>
+<h2>Known problems</h2>
+<p><small>What other people reported about the integrations you use. Public reports, matched on this device.</small></p>
+<div id="bugs" aria-live="polite"><p>Checking…</p></div>
+<h2>Ideas for your setup</h2>
+<p><small>Automations, groups, sensors and dashboard sections your home looks ready for. Plain rules on this device, no AI, nothing sent.</small></p>
+<button id="findideas">Find ideas</button><div id="ideas" aria-live="polite"></div>
 <h2>Caretaker agent</h2>
 <div id="agent"><p>Loading…</p></div>
 <h2>Caretaker</h2>
@@ -89,6 +95,38 @@ async function ups(){ const c=$('ups'); let j; try{j=await (await fetch('updates
   h+='<p><small>Safe means the notes for every version were readable and nothing in them looks like it needs you. It isn’t a promise: make a backup first.</small></p>';
   c.innerHTML=h; }
 ups();
+async function bugs(){ const c=$('bugs'); let j; try{j=await (await fetch('bugs')).json();}catch(e){j={error:'Couldn’t load the reports.'};}
+  if(j.error){c.innerHTML='<p class="note">'+esc(j.error)+'</p>';return;}
+  let h='<p>Home Assistant '+esc(j.version)+(j.waiting?' (waiting to be installed)':' (what you run)')+'</p>'+(j.advice?'<div class="up wait"><b>'+esc(j.advice)+'</b></div>':'');
+  const row=r=>'<div class="up '+(r.failing||r.many?'read':'')+'"><b>'+esc(r.name)+'</b> <small>'+esc(r.text)+'</small>'+(r.failing?'<p>This one isn’t loading on your setup right now, so check whether a report matches.</p>':'')+
+    '<ul>'+r.reports.map(x=>'<li><a target="_blank" rel="noopener noreferrer" href="'+esc(x.url)+'">'+esc(x.title)+'</a> <small>'+esc(x.version)+(x.regression?' · worked before':'')+'</small></li>').join('')+'</ul></div>';
+  const top=j.rows.filter(r=>r.failing||r.many), rest=j.rows.filter(r=>!(r.failing||r.many));
+  h+=top.length?top.map(row).join(''):'<p>Nothing stands out for what you use.</p>';
+  if(rest.length) h+='<details><summary>'+rest.length+' more with a few open reports</summary>'+rest.map(row).join('')+'</details>';
+  c.innerHTML=h+'<p><small>A report isn’t proof of a bug, and most people never hit it.</small></p>'; }
+bugs();
+$('findideas').onclick=async()=>{const b=$('findideas'); b.disabled=true; b.textContent='Looking…'; let j;
+  try{j=await (await fetch('ideas')).json();}catch(e){j={error:'Couldn’t look for ideas.'};}
+  b.disabled=false; b.textContent='Look again'; showIdeas(j);};
+function showIdeas(j){ const c=$('ideas'); if(j.error){c.innerHTML='<p class="note">'+esc(j.error)+'</p>';return;}
+  const plus='<button class="alt" id="more">'+'Ask Caretaker for more ideas</button>';
+  let h=j.ideas.length?'':j.hidden?'<p>Nothing else right now.</p>':'<p>Nothing obvious is missing. Your setup already covers what these rules look for.</p>';
+  j.ideas.forEach((i,n)=>{h+='<div class="note" style="margin:.6rem 0;background:#f5f5f7"><b>'+esc(i.title)+'</b><p>'+esc(i.why)+'</p>'+(i.how?'<p><small>'+esc(i.how)+'</small></p>':'')+
+    (i.yaml?'<details><summary>'+(i.kind==='layout'?'YAML for the dashboard':i.kind==='together'?'YAML for the script':'YAML for the automation')+'</summary><p><small>Paste it into the editor under Edit in YAML.</small></p><pre>'+esc(i.yaml)+'</pre></details>':'')+
+    (i.ask?'<button data-build="'+n+'">Build this for me</button>':'')+'<button class="alt" data-no="'+esc(i.id)+'">Not for me</button></div>';});
+  if(j.more) h+='<p><small>'+j.more+' more. Hide some to see them.</small></p>';
+  if(j.elsewhere) h+='<p><small>You also use Node-RED or similar, which this can’t read, so it only suggests groups, sensors and dashboards.</small></p>';
+  h+='<p>'+plus+(j.hidden?'<button class="alt" id="unhide">Show '+j.hidden+' hidden</button>':'')+'</p><p id="ideamsg"></p>'; c.innerHTML=h;
+  const say=t=>{$('ideamsg').textContent=t;};
+  const ask=async m=>{const a=await (await fetch('agent')).json();
+    if(!a.enabled){say('Building it for you needs Caretaker+, free while it’s in beta. Request a key at check.spotty-connection.fun, or paste the YAML yourself.');return;}
+    if(a.session&&['investigating','running','awaiting_approval'].includes(a.session.status)){say('Caretaker is busy or waiting for your answer below. Finish that first.');return;}
+    await fetch('agent-chat',{method:'POST',body:JSON.stringify({message:m})}); say('Asked Caretaker. Nothing changes until you approve its plan below.'); setTimeout(agentView,500); $('agent').scrollIntoView({behavior:'smooth'});};
+  c.querySelectorAll('[data-build]').forEach(b=>b.onclick=()=>{b.disabled=true;ask(j.ideas[+b.dataset.build].ask).finally(()=>{b.disabled=false;});});
+  const hide=async id=>showIdeas(await (await fetch('idea-hide',{method:'POST',body:JSON.stringify({id})})).json());
+  c.querySelectorAll('[data-no]').forEach(b=>b.onclick=()=>{b.disabled=true;hide(b.dataset.no);});
+  $('more').onclick=()=>ask('Look at my setup and suggest three automations, scripts or dashboard changes that would be useful and that I don’t have yet. Only describe them, don’t plan any changes.');
+  if($('unhide')) $('unhide').onclick=()=>hide(null); }
 
 const LABEL={create_backup:"Make a backup",reload_integration:"Reload an integration",set_entity:"Change entity settings",remove_orphan_entities:"Remove leftover entities",upsert_automation:"Automation",upsert_script:"Script",upsert_dashboard_view:"Dashboard view",install_update:"Install an update"};
 const RISK={none:"#1a7f37",low:"#9a6700",medium:"#bc4c00",high:"#cf222e"};
@@ -196,6 +234,14 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 traceback.print_exc()
                 self._json({"error": f"Couldn't read your updates: {type(e).__name__}", "updates": [], "warnings": []})
+        elif path in ("bugs", "ideas"):
+            try:
+                from . import known_bugs, suggest
+                from .agent_tools import HA
+                self._json((known_bugs if path == "bugs" else suggest).check(HA()))
+            except Exception as e:
+                traceback.print_exc()
+                self._json({"error": f"Couldn't read your setup: {type(e).__name__}", "rows": [], "ideas": []})
         elif path == "basic" and STATE["payload"]:
             self._send(200, basic_report(STATE["payload"]).encode(), "text/markdown; charset=utf-8")
         else:
@@ -221,6 +267,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not STATE["payload"]:
                     return self._json({"error": "Run the check first"}, 400)
                 self._json(send(STATE["payload"]))
+            elif path == "idea-hide":
+                from . import suggest
+                from .agent_tools import HA
+                suggest.dismiss(self._body().get("id"))
+                self._json(suggest.check(HA()))
             elif path == "care-check":
                 from . import caretaker as ct
                 ct.run_check(care_key())

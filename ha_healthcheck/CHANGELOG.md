@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0
+
+- New: **Ideas for your setup.** Suggests automations, scripts, light groups, combined sensors and dashboard sections your home looks ready for, with YAML to paste. Plain rules on your device: no AI, nothing sent. "Build this for me" hands it to Caretaker+, which shows you a plan first.
+- New: **Known problems.** Open bug reports for the integrations you use, for the Home Assistant version you run or the one waiting, including how many people say it worked before the update.
+- "Is it safe to update?" now also takes those reports into account.
+
 ## 0.11.1
 
 - Fixed: "Will an update break my setup?" couldn't read release notes on current Home Assistant, so projects outside the shared list always said "No usable notes".

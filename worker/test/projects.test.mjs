@@ -2,7 +2,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/index.js";
-import { validateProjects, resetJwksCache, ISSUER } from "../src/publish.js";
+import { validateBugs, validateProjects, resetJwksCache, ISSUER } from "../src/publish.js";
 
 const AUD = "https://check.spotty-connection.fun";
 const b64u = (x) => Buffer.from(typeof x === "string" ? x : JSON.stringify(x)).toString("base64url");
@@ -69,4 +69,28 @@ test("markup, links and odd types don't get through", () => {
   assert.equal(clean({ min_ha: "2026.12\"><b>" }).min_ha, null);
   assert.equal(clean({ published: "soon" }).published, null);
   assert.deepEqual(Object.keys(clean({ evil: 1 })).sort(), ["breaking", "min_ha", "published", "summary", "usable", "v"]);
+});
+
+const bug = (x = {}) => ({ n: 198681, title: "HEOS fails to load", version: "2026.12.2", regression: true, ...x });
+const bugs = (x, d = "heos") => ({ schema: 1, generated: "now", versions: { "2026.12": { [d]: { open: [bug(x)], total: 1, regressions: 1, closed: 0 } } } });
+const bugReq = (body, tok) => new Request(`${AUD}/api/radar/bugs`, body ? { method: "POST", headers: tok ? { authorization: `Bearer ${tok}` } : {}, body: JSON.stringify(body) } : {});
+
+test("known bugs: only our Action may publish, everyone reads the same list", async () => {
+  const e = env();
+  assert.equal((await worker.fetch(bugReq(), e, ctx)).status, 404);
+  assert.equal((await worker.fetch(bugReq(bugs()), e, ctx)).status, 401);
+  assert.equal((await worker.fetch(bugReq(bugs(), await token({ repository_id: "1" })), e, ctx)).status, 401);
+  assert.equal((await worker.fetch(bugReq(bugs(), await token()), e, ctx)).status, 200);
+  assert.deepEqual((await (await worker.fetch(bugReq(), e, ctx)).json()).versions["2026.12"].heos.open[0], bug());
+  assert.equal((await worker.fetch(bugReq({ versions: {} }, await token()), e, ctx)).status, 400);
+});
+
+test("known bugs: markup, links and odd shapes don't get through", () => {
+  const t = (x) => validateBugs(bugs(x)).versions["2026.12"].heos.open[0];
+  assert.equal(t({ title: "<img src=x>" }).title, "Issue 198681");
+  assert.equal(t({ title: "see https://evil.example" }).title, "Issue 198681");
+  assert.equal(t({ version: "\"><b>" }).version, "2026.12");
+  assert.equal("extra" in t({ extra: 1 }), false);
+  assert.throws(() => validateBugs(bugs({ n: "1/../../evil" })));
+  assert.equal(validateBugs(bugs({}, "../x")), null);
 });

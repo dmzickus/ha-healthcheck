@@ -146,6 +146,55 @@ export async function publishProjects(req, env, opts = {}) {
   return json({ ok: true, projects: Object.keys(list.projects).length });
 }
 
+// Known bugs (update-radar radar/known_bugs.py): counts and cleaned titles of public home-assistant/core issues.
+export const MAX_BUGS = 1_000_000;
+const DOMAIN = /^[a-z][a-z0-9_]{1,60}$/;
+
+export function validateBugs(b) {
+  if (!b || typeof b !== "object" || !b.versions || typeof b.versions !== "object" || Array.isArray(b.versions)) return null;
+  const vs = Object.entries(b.versions);
+  if (!vs.length || vs.length > 4) return null;
+  const count = (x) => (Number.isInteger(x) && x >= 0 && x < 100000 ? x : 0);
+  const versions = {};
+  for (const [v, doms] of vs) {
+    if (!VER.test(v) || !doms || typeof doms !== "object" || Array.isArray(doms)) return null;
+    const rows = Object.entries(doms);
+    if (rows.length > 1500) return null;
+    versions[v] = {};
+    for (const [d, r] of rows) {
+      if (!DOMAIN.test(d) || !r || !Array.isArray(r.open) || r.open.length > 10) return null;
+      versions[v][d] = { total: count(r.total), regressions: count(r.regressions), closed: count(r.closed), open: r.open.map((x) => {
+        if (!x || !Number.isInteger(x.n) || x.n < 1) throw new Error("issue");
+        // Shown on people's own Home Assistant next to a link we build from the number.
+        const title = typeof x.title === "string" && !/[<>]|https?:|www\./i.test(x.title) ? x.title.slice(0, 140) : `Issue ${x.n}`;
+        return { n: x.n, title, version: HA_VER.test(x.version || "") ? x.version : v, regression: x.regression === true };
+      }) };
+    }
+  }
+  return { schema: 1, generated: typeof b.generated === "string" ? b.generated.slice(0, 40) : "", versions };
+}
+
+// POST /api/radar/bugs
+export async function publishBugs(req, env, opts = {}) {
+  if (!env.RADAR_REPO_ID || !env.RADAR_OWNER_ID) return json({ error: "Publishing isn't configured" }, 503);
+  if (!(await authorized(req, env, opts))) return json({ error: "Unauthorized" }, 401);
+  if (Number(req.headers.get("content-length") || 0) > MAX_BUGS) return json({ error: "Too large" }, 413);
+  const text = await req.text();
+  if (text.length > MAX_BUGS) return json({ error: "Too large" }, 413);
+  let list = null;
+  try { list = validateBugs(JSON.parse(text)); } catch { /* bad JSON or a bad issue */ }
+  if (!list) return json({ error: "Bad list" }, 400);
+  await env.REPORTS.put("radar:bugs", JSON.stringify(list));
+  return json({ ok: true, versions: Object.keys(list.versions) });
+}
+
+// GET /api/radar/bugs: the same for everyone; matched to a setup on the owner's own machine.
+export async function bugsJson(env) {
+  const stored = await env.REPORTS.get("radar:bugs");
+  if (!stored) return json({ error: "No reports yet" }, 404);
+  return new Response(stored, { headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" } });
+}
+
 // GET /api/radar/projects: the whole list, the same for everyone. Nobody has to say what they run.
 // UPDATE_RADAR_PAID="1" turns the free/paid split on in the add-on; empty = everything free (beta).
 export async function projectsJson(env) {

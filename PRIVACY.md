@@ -34,6 +34,15 @@ from public release notes; nothing about you is involved.
 entities, devices and actions that no longer exist. Only the automation, script or dashboard's ID and the
 missing IDs are in the findings, never the configs. People's names in them are replaced with `<person>`.
 
+**Known problems:** the add-on downloads one public list of bug reports from
+`check.spotty-connection.fun/api/radar/bugs`, the same for everyone, and matches it to your integrations **on
+your machine**. The server sees your IP address and the add-on version, not what you use.
+
+**Ideas for your setup:** worked out on your machine from your areas, devices, automations, dashboards and the
+last 10 days of on/off history. Nothing is sent. Only if you press **Build this for me** or **Ask Caretaker for
+more ideas** does that one request go to the Caretaker agent, with the placeholders described below.
+Ideas can reflect the habits of anyone in the home, and any administrator who opens the page can see them.
+
 **Check history:** each check's score and finding titles are kept in the add-on's own storage (the last 20)
 to show what changed. They are never sent.
 

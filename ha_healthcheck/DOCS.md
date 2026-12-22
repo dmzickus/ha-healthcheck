@@ -27,6 +27,19 @@ Open the app's page to see every custom integration and dashboard card with an u
 
 It installs nothing, and this check never sends which projects you have. Safe isn't a promise: back up first.
 
+## Known problems
+
+Open reports from Home Assistant's public bug tracker about the integrations you use, for the version you
+run or the one waiting. Integrations that aren't loading for you come first. A report isn't proof of a bug.
+
+## Ideas for your setup
+
+Press **Find ideas**. It looks at your areas, sensors, automations, dashboards and the last 10 days of on/off
+history, and suggests only things nothing covers yet: leak and left-open alerts, motion lights, battery
+warnings, a script for things you always switch off together, light groups, average sensors, and a dashboard
+section for a room you left out. Copy the YAML, or press **Build this for me** (Caretaker+) to get a plan you
+approve. **Not for me** hides an idea.
+
 ## Caretaker (free beta)
 
 Caretaker is free during the beta: request a key at https://check.spotty-connection.fun/#beta.

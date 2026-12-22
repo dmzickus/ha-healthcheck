@@ -99,6 +99,8 @@ class FakeHA:
                 return True, copy.deepcopy(s["backup"])
             if t == "config/device_registry/list":
                 return True, copy.deepcopy(s.get("devices", []))
+            if t == "config/area_registry/list":
+                return True, copy.deepcopy(s.get("areas", []))
             if t == "get_services":
                 return True, copy.deepcopy(s.get("services", {"light": {"turn_on": {}, "turn_off": {}}}))
             if t in ("automation/config", "script/config"):

@@ -12,7 +12,7 @@
 
 import { route as caretakerRoute, stripeEvent, PLANS } from "./caretaker.js";
 import { scheduled as opsScheduled, event } from "./ops.js";
-import { publishBundle, publishProjects, projectsJson, validateBundle, vcmp } from "./publish.js";
+import { publishBundle, publishProjects, projectsJson, publishBugs, bugsJson, validateBundle, vcmp } from "./publish.js";
 import { writeReport } from "./writer.js";
 import { betaOpen, betaForm, betaRequest } from "./beta.js";
 import { step as agentStep, notify as agentNotify } from "./agent.js";
@@ -46,6 +46,10 @@ export default {
       if (url.pathname === "/api/radar/bundle") {
         if (req.method === "POST") return await publishBundle(req, env);
         if (req.method === "GET") return await bundleJson(env);
+      }
+      if (url.pathname === "/api/radar/bugs") {
+        if (req.method === "POST") return await publishBugs(req, env);
+        if (req.method === "GET") return await bugsJson(env);
       }
       if (url.pathname === "/api/radar/projects") {
         if (req.method === "POST") return await publishProjects(req, env);

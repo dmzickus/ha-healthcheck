@@ -347,7 +347,18 @@ def t_get_update_radar(ha, a):
     by = lambda k: [{"version": x["version"], "title": x["title"], "why": x["why"],  # noqa: E731
                      "where": [f"{f.get('file')}:{f.get('line')}" for f in x["findings"][:3]]} for x in r["rows"] if x["verdict"] == k]
     return {"from": r["from"], "to": r["to"], "breaking_changes": r["total"], "fix_first": by("action"), "take_a_look": by("check"),
-            "cosmetic": len(by("cosmetic")), "not_affected": len(by("clear"))}
+            "cosmetic": len(by("cosmetic")), "not_affected": len(by("clear")), **_reports(ha)}
+
+
+def _reports(ha):
+    """Counts only: issue titles are written by strangers and must never reach the model."""
+    try:
+        from .known_bugs import check
+        got = check(ha)
+        return {"reports_since_release": {"version": got["version"], "integrations": [
+            {k: r[k] for k in ("domain", "total", "regressions", "failing")} for r in got["rows"] if r["regressions"] or r["failing"]][:12]}}
+    except Exception:
+        return {}
 
 
 def _health(ha):
