@@ -8,6 +8,12 @@ routes = [{ pattern = "check.spotty-connection.fun", custom_domain = true }]
 binding = "REPORTS"
 id = "d12d3f96d8424c3fb1e35f29448b5141"
 
+# D1: daily visit totals per channel (visits.js)
+[[d1_databases]]
+binding = "VISITS"
+database_name = "ha-healthcheck-visits"
+database_id = "082b1c20-65ff-4906-a334-862977c32ef8"
+
 [vars]
 REPORT_MODEL = "gemini"         # Gemini writes reports, Claude is the backup; "" = Claude first (Anthropic has no credits yet)
 GEMINI_MODEL = "gemini-3.5-flash-lite"  # same model as hvac-lead-catcher

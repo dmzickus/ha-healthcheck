@@ -1,25 +1,20 @@
 // Which channel brings people here? Short links for bios: /yt /ig /tt /ha -> home page.
 // We keep daily totals per channel only: no cookies, no IPs, no user agents, nothing per person.
 //
-// KV: vis:<YYYY-MM-DD>:<channel>:<kind> = number. kind: visit (opened the short link),
-// install (clicked "Add to Home Assistant"), beta (sent the beta form).
-// Counts are exact up to 50 a day, then estimated, so a busy day can't use up the KV write limit.
-// Two hits in the same instant can count as one. Good enough to compare channels.
+// D1 table visits(day, channel, kind, n), one atomic +1 per hit (KV reads can be a minute old, so it miscounts).
+// kind: visit (opened the short link), install (clicked "Add to Home Assistant"), beta (sent the beta form).
+// CREATE TABLE visits (day TEXT NOT NULL, channel TEXT NOT NULL, kind TEXT NOT NULL,
+//   n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, channel, kind)) WITHOUT ROWID;
 
 export const CHANNELS = { yt: "YouTube", ig: "Instagram", tt: "TikTok", ha: "HA forum", site: "No channel link" };
-const TTL = 400 * 86400;
-const MAX = 20000;
 const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|facebookcatalog|embedly|curl|wget|python|headless|monitor|^$/i;
 
 export const channel = (v) => (v && v !== "site" && Object.hasOwn(CHANNELS, v) ? v : null);
-export const step = (n) => (n < 50 ? 1 : n < 500 ? 10 : 100);
 
-export async function bump(env, ch, kind, now = Date.now(), rnd = Math.random()) {
-  const k = `vis:${new Date(now).toISOString().slice(0, 10)}:${ch}:${kind}`;
-  const n = parseInt((await env.REPORTS.get(k)) || "0", 10) || 0;
-  const s = step(n);
-  if (n >= MAX || rnd >= 1 / s) return;
-  await env.REPORTS.put(k, String(n + s), { expirationTtl: TTL, metadata: { n: n + s } });   // metadata: one list() reads every total
+export async function bump(env, ch, kind, now = Date.now()) {
+  if (!env.VISITS) return;
+  await env.VISITS.prepare("INSERT INTO visits (day, channel, kind, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (day, channel, kind) DO UPDATE SET n = n + 1")
+    .bind(new Date(now).toISOString().slice(0, 10), ch, kind).run();
 }
 
 // Counting must never slow down or break a page.
@@ -40,10 +35,8 @@ export function visitRoute(req, env, ctx, url, installUrl) {
 
 export async function visitTotals(env, day) {
   const out = {};
-  const page = await env.REPORTS.list({ prefix: `vis:${day}:` });
-  for (const { name } of page.keys) {
-    const [, , ch, kind] = name.split(":");
-    (out[ch] ||= {})[kind] = parseInt((await env.REPORTS.get(name)) || "0", 10) || 0;
-  }
+  if (!env.VISITS) return out;
+  const { results } = await env.VISITS.prepare("SELECT channel, kind, n FROM visits WHERE day = ?1").bind(day).all();
+  for (const r of results) (out[r.channel] ||= {})[r.kind] = r.n;
   return out;
 }

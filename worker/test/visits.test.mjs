@@ -1,14 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js";
-import { bump, step, visitTotals } from "../src/visits.js";
+import { bump, visitTotals } from "../src/visits.js";
 import { digest } from "../src/ops.js";
 
+// Real SQLite behind the two D1 calls we use.
+function d1() {
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE visits (day TEXT NOT NULL, channel TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, channel, kind)) WITHOUT ROWID");
+  return { prepare: (sql) => ({ bind: (...a) => ({ run: async () => db.prepare(sql).run(...a), all: async () => ({ results: db.prepare(sql).all(...a) }) }) }) };
+}
 function mkEnv(extra = {}) {
-  const m = new Map(), ttl = new Map(); let writes = 0;
-  return { m, ttl, writes: () => writes, REPORTS: {
+  const m = new Map();
+  return { m, VISITS: d1(), REPORTS: {
     get: async (k) => (m.has(k) ? m.get(k) : null),
-    put: async (k, v, o) => { writes++; m.set(k, v); ttl.set(k, o); },
+    put: async (k, v) => { m.set(k, v); },
     delete: async (k) => m.delete(k),
     list: async ({ prefix = "" } = {}) => ({ keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true }),
   }, ...extra };
@@ -34,7 +41,7 @@ test("bots, empty agents and other methods aren't counted, but still redirect", 
   const env = mkEnv();
   for (const ua of ["facebookexternalhit/1.1", "Googlebot/2.1", "curl/8", null]) assert.equal((await hit(env, "/yt", { ua })).status, 302);
   assert.equal((await hit(env, "/yt", { method: "POST" })).status, 404);
-  assert.equal(env.writes(), 0);
+  assert.deepEqual(await visitTotals(env, day), {});
 });
 test("install click keeps the channel, falls back to site, and can't be sent elsewhere", async () => {
   const env = mkEnv();
@@ -55,25 +62,24 @@ test("beta form counts the channel without tying it to the email", async () => {
   assert.match(await (await hit(env, "/?from=yt")).text(), /name="from" value="yt"/);
   const body = new FormData(); body.set("email", "a@example.com"); body.set("from", "yt");
   assert.equal((await hit(env, "/api/beta", { method: "POST", body })).status, 200);
-  assert.equal(env.m.get(`vis:${day}:yt:beta`), "1");
+  assert.deepEqual(await visitTotals(env, day), { yt: { beta: 1 } });
   assert.ok(!env.m.get("beta:a@example.com").includes("yt"));
 });
-test("busy days are estimated with few writes and stop at a ceiling", async () => {
-  assert.deepEqual([step(0), step(49), step(50), step(499), step(500)], [1, 1, 10, 10, 100]);
-  const env = mkEnv(); let seed = 1; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-  for (let i = 0; i < 10000; i++) await bump(env, "yt", "visit", Date.now(), rnd());
-  const n = Number(env.m.get(`vis:${day}:yt:visit`));
-  assert.ok(n > 7500 && n < 12500, String(n)); assert.ok(env.writes() < 260, String(env.writes()));
-  assert.deepEqual(env.ttl.get(`vis:${day}:yt:visit`), { expirationTtl: 400 * 86400, metadata: { n } });
+test("simultaneous hits are all counted", async () => {
+  const env = mkEnv();
+  await Promise.all(Array.from({ length: 200 }, () => hit(env, "/yt")));
+  assert.deepEqual(await visitTotals(env, day), { yt: { visit: 200 } });
 });
-test("a KV failure never breaks the redirect", async () => {
-  const env = mkEnv(); env.REPORTS.put = async () => { throw new Error("KV limit"); };
+test("a database failure, or no database, never breaks the redirect", async () => {
+  const env = mkEnv(); env.VISITS = { prepare() { throw new Error("D1 down"); } };
   const err = console.error; console.error = () => {};
   try { assert.equal((await hit(env, "/ig")).status, 302); } finally { console.error = err; }
+  assert.equal((await hit(mkEnv({ VISITS: undefined }), "/ig")).status, 302);
 });
 test("digest shows yesterday's channels", async () => {
   const now = Date.now(), y = new Date(now - 86400000).toISOString().slice(0, 10);
-  const env = mkEnv(); env.m.set(`vis:${y}:tt:visit`, "7"); env.m.set(`vis:${y}:tt:install`, "2");
+  const env = mkEnv(); for (let i = 0; i < 7; i++) await bump(env, "tt", "visit", now - 86400000);
+  for (let i = 0; i < 2; i++) await bump(env, "tt", "install", now - 86400000);
   assert.match((await digest(env, now)).html, /TikTok: 7 visits, 2 install clicks/);
   assert.match((await digest(mkEnv(), now)).html, /no visits from bio links/);
 });
