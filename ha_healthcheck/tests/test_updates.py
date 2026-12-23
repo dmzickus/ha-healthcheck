@@ -465,7 +465,7 @@ class Live(unittest.TestCase):
 
     def test_security_fix_is_signalled_once_per_version(self):
         out, sent, _ = self.watch(self.sec(), alerts=False)                         # also on the very first run, and never paid
-        self.assertEqual((out, self.fired), ("notified", [{"entity_ids": ["update.one"], "name": "a/one <b>", "version": "1.1", "official": False}]))
+        self.assertEqual((out, self.fired), ("notified", [{"entity_ids": ["update.one"], "name": "a/one <b>", "version": "1.1", "official": False, "clean": True, "why": ""}]))
         self.assertIn("security fix", sent[0])
         self.watch(self.sec())
         self.assertEqual(self.fired, [])
@@ -493,7 +493,17 @@ class Live(unittest.TestCase):
 
     def test_security_signal_from_real_notes(self):
         self.other("update.m", "hassio", "core_mosquitto_version_latest", "7.1.3", "7.1.4", "## 7.1.4\n- Fixes CVE-2026-1234 in the broker\n", title="Mosquitto broker")
-        self.assertEqual(U.security_signal(self.one()), {"entity_ids": ["update.m"], "name": "Mosquitto broker", "version": "7.1.4", "official": True})
+        self.assertEqual(U.security_signal(self.one()), {"entity_ids": ["update.m"], "name": "Mosquitto broker", "version": "7.1.4", "official": True, "clean": True, "why": ""})
+
+    def test_an_official_security_fix_that_also_breaks_things_isnt_clean(self):
+        for notes, says in (("## 7.1.4\n- Fixes CVE-2026-1234 in the broker\n- **Breaking:** the default port moved\n", "may need something from you"),
+                            ("## 7.1.4\n- Fixes CVE-2026-1234 in the broker\n", "Only the newest notes")):
+            old = "7.1.3" if "Breaking" in notes else "7.0.0"
+            self.other("update.m", "hassio", "core_mosquitto_version_latest", old, "7.1.4", notes, title="Mosquitto broker")
+            s = U.security_signal(self.one())
+            self.assertTrue(s["official"])
+            self.assertFalse(s["clean"])
+            self.assertIn(says, s["why"])
 
     def test_security_warnings_are_never_paid(self):
         self.watch(self.row("wait"), alerts=False)

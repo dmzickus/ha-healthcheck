@@ -509,13 +509,16 @@ SECURITY_EVENT = "ha_healthcheck_security_update"
 def security_signal(row: dict) -> dict | None:
     """What an automation needs to act on a waiting update whose notes mention a security fix, or None.
     Only a hint: notes are untrusted, so this never installs anything. `official` is True for Home Assistant's own
-    apps only, and comes from the Supervisor's slug, never from the notes."""
+    apps only, and comes from the Supervisor's slug, never from the notes. `clean` is False when anything else needs a look."""
     if not row.get("security") or row.get("category") in ("core", "os", "supervisor"):
         return None                                   # those have their own release rhythm and alerts
     if any(x["level"] == R.WAIT and x["code"] != "new" for x in row["reasons"]):
         return None                                   # pulled, older than yours, or needs a newer Home Assistant
+    # Anything beyond "it's new" and "it fixes a security problem" (breaking changes, missing notes, a big jump...) = not clean.
+    other = [x for x in row["reasons"] if x["code"] not in ("new", "age", "security_fix", "ok")]
     ids = [e for e in row.get("entity_ids") or [] if e][:40]
-    return {"entity_ids": ids, "name": row["name"], "version": row["latest"], "official": row["repo"].startswith("app:core_")} if ids else None
+    return {"entity_ids": ids, "name": row["name"], "version": row["latest"], "official": row["repo"].startswith("app:core_"),
+            "clean": not other, "why": other[0]["text"][:240] if other else ""} if ids else None
 
 
 def watch(ha=None, *, result: dict | None = None, send=None, clear=None, fire=None, path: Path | None = None) -> str:

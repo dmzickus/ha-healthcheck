@@ -33,8 +33,9 @@ without notes, so expect Read this first. **Update alerts** (on by default) tell
 or a waiting update's notes mention a security fix.
 
 For automations, a security fix also fires `ha_healthcheck_security_update` once per version, with `entity_ids`,
-`name`, `version` and `official` (true only for Home Assistant's own apps). Release notes are written by the project
-itself, so ask before installing when `official` is false. It stays inside your Home Assistant.
+`name`, `version`, `official` (true only for Home Assistant's own apps), `clean` (false when anything else was
+flagged, like a breaking change) and `why`. Release notes are written by the project
+itself, so ask before installing unless `official` and `clean` are both true. It stays inside your Home Assistant.
 
 ## Known problems
 

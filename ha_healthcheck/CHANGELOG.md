@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+
+- The `ha_healthcheck_security_update` event now has `clean` and `why`, so an automation can stop when the update was also flagged for something else.
+
 ## 0.14.0
 
 - **Update alerts** now also tell you once when a waiting update looks security-related.
