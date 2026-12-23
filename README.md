@@ -29,6 +29,12 @@ everything with an update waiting: custom integrations and cards, apps, ESPHome 
 Assistant itself, with the reason and a link to the notes. It's worked out on your machine, and this check never sends
 what you have. Safe isn't a promise: back up first.
 
+**Broken references, known problems and ideas (free):** the check lists automations, scripts and dashboards that use
+something that no longer exists, and shows what changed since your last check. **Known problems** matches open
+home-assistant/core bug reports to your integrations. **Ideas for your setup** suggests automations, scripts, groups,
+averaged sensors and dashboard sections you don't have yet, with YAML to paste or steps to follow. Plain rules on your machine, no AI
+(`healthcheck/broken_refs.py`, `history.py`, `known_bugs.py`, `suggest.py`).
+
 ## Caretaker and Caretaker+ (free beta)
 Caretaker is free while it's in beta: [request a key](https://check.spotty-connection.fun/#beta)
 (later $12/mo, or $29/mo with chat). Paste the key from your email into the add-on's Configuration tab, then use the
