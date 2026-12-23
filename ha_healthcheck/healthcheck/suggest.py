@@ -68,6 +68,7 @@ class Home:
             m = (s.get("attributes") or {}).get("entity_id")
             if isinstance(m, list) and m and not e.startswith("scene."):
                 self.groups[e] = {x for x in m if isinstance(x, str)}
+        self.members = set().union(*self.groups.values()) if self.groups else set()
         self.uses = [self._uses(c) for c in d["configs"].values() if c]
         self.uses += [({x for x in (s.get("attributes") or {}).get("entity_id") or []}, "") for e, s in self.states.items() if e.startswith("scene.")]
         self.used = set().union(*[u for u, _ in self.uses]) if self.uses else set()
@@ -99,7 +100,9 @@ class Home:
     def ok(self, e: str) -> bool:
         """A real, working thing people see: not hidden, disabled, a setting, or offline."""
         r, s = self.reg.get(e) or {}, self.states.get(e) or {}
-        return (s.get("state") not in (None, "unavailable", "unknown") and not r.get("disabled_by") and not r.get("hidden_by")
+        # Making a group offers to hide its members, so a hidden light inside a group is still a light in the room.
+        hidden = r.get("hidden_by") and not (e.startswith("light.") and e in self.members)
+        return (s.get("state") not in (None, "unavailable", "unknown") and not r.get("disabled_by") and not hidden
                 and not r.get("entity_category"))
 
     def cls(self, e: str):

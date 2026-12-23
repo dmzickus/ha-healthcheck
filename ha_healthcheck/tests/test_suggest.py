@@ -61,6 +61,14 @@ def test_alarms_come_first_and_offline_or_hidden_things_never_appear():
     assert kinds(d) == ["alarm"]
 
 
+def test_lights_hidden_behind_their_group_still_count():
+    d = home({**LIGHTS, **GROUP, "binary_sensor.m": ("off", "motion", "kit")})
+    for r in d["registry"][:2]:
+        r["hidden_by"] = "integration"
+    i = S.ideas(d)["ideas"]
+    assert [x["kind"] for x in i] == ["motion"] and "light.a" in i[0]["yaml"] and "light.b" in i[0]["yaml"]
+
+
 def test_humidifier_night_light_is_not_a_room_light():
     d = home({**LIGHTS, "humidifier.h": ("on", None, "kit")})
     d["registry"][0]["device_id"] = d["registry"][2]["device_id"]

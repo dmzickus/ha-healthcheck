@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1
+
+- Fixed: ideas left out lights that Home Assistant hides because they're in a group.
+
 ## 0.13.0
 
 - **Will an update break my setup?** now covers everything with an update waiting: apps, ESPHome devices, device firmware, Home Assistant, its operating system and Supervisor, next to custom integrations and cards.
