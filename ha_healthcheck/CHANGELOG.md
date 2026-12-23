@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.2
+
+- Fixed: the update list couldn't see which apps need a newer Home Assistant, are experimental, or lost their app store. It now asks for each app separately.
+
 ## 0.13.1
 
 - Fixed: ideas left out lights that Home Assistant hides because they're in a group.
@@ -7,9 +11,9 @@
 ## 0.13.0
 
 - **Will an update break my setup?** now covers everything with an update waiting: apps, ESPHome devices, device firmware, Home Assistant, its operating system and Supervisor, next to custom integrations and cards.
-- ESPHome: breaking changes are matched to the parts each device's YAML uses. The YAML is read here and never sent.
+- ESPHome: changes that can affect you are matched to the parts each device's YAML uses. The YAML is read here and never sent.
 - New **Update alerts** option (on by default): one notification when an update you haven't installed changes between Safe, Read this first and Wait, or a project is pulled for security.
-- Security fixes from Home Assistant and ESPHome themselves aren't held back for being new.
+- Urgent fixes from Home Assistant and ESPHome themselves aren't held back for being new.
 - Caretaker holds back any update marked Wait, not only custom ones.
 
 ## 0.12.0

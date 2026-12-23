@@ -28,6 +28,7 @@ SHARED_TTL = 3600
 MAX_SHARED = 4_000_000
 CORE, SUPERVISOR, OS, ESPHOME = "home-assistant/core", "home-assistant/supervisor", "home-assistant/operating-system", "esphome/esphome"
 ESPHOME_APP = "5c53de3b_esphome"
+SYSTEM = {"home_assistant_core": "core", "home_assistant_os": "os", "home_assistant_supervisor": "supervisor"}
 PAID = {"alerts", "order", "install"}          # Caretaker's side of the split, once it's switched on
 _shared: dict = {"at": 0.0, "data": None}
 _lock = threading.Lock()
@@ -94,20 +95,32 @@ def read_ha(ha) -> dict:
     else:
         repos, removed, store = None, None, None
     registry, devices = ha.ws_many([{"type": "config/entity_registry/list"}, {"type": "config/device_registry/list"}])
+    slugs = {_app_slug(x.get("unique_id")) for x in registry or [] if isinstance(x, dict) and x.get("platform") == "hassio"
+             and str(x.get("entity_id")).startswith("update.")} - SYSTEM.keys()
     cfg = ha.get("/api/config") or {}
     states = [s for s in ha.get("/api/states") or [] if isinstance(s, dict) and str(s.get("entity_id", "")).startswith("update.")]
     return {"store": store, "ha_version": cfg.get("version"),
             "repos": None if repos is None else [r for r in repos if isinstance(r, dict) and r.get("installed")],
             "removed": [r for r in removed or [] if isinstance(r, dict)], "states": states,
             "registry": {x["entity_id"]: x for x in registry or [] if isinstance(x, dict) and x.get("entity_id")},
-            "devices": {x["id"]: x for x in devices or [] if isinstance(x, dict) and x.get("id")}, "apps": read_apps()}
+            "devices": {x["id"]: x for x in devices or [] if isinstance(x, dict) and x.get("id")}, "apps": read_apps(slugs)}
 
 
-def read_apps() -> list:
-    """Installed apps from the Supervisor (nothing outside Home Assistant OS / Supervised)."""
+def _app_slug(unique_id) -> str:
+    return str(unique_id or "").removesuffix("_version_latest").removesuffix("_update")
+
+
+def read_apps(slugs) -> list:
+    """Facts about installed apps, one /addons/<slug>/info each: the Supervisor refuses the whole list ("/addons")
+    to an app with normal rights, and asking for more rights isn't worth it. Nothing leaves the machine."""
     from .collect import _supervisor
-    got = _supervisor("/addons")
-    return [a for a in (got or {}).get("addons") or [] if isinstance(a, dict)] if isinstance(got, dict) else []
+    out = []
+    for s in sorted(slugs)[:80]:
+        if re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,80}", s):
+            got = _supervisor(f"/addons/{s}/info")
+            if isinstance(got, dict):
+                out.append({**{k: got.get(k) for k in ("name", "url", "homeassistant", "stage", "detached", "available")}, "slug": s})
+    return out
 
 
 def others(data: dict) -> list[dict]:
@@ -127,8 +140,8 @@ def others(data: dict) -> list[dict]:
                 "summary": str(at.get("release_summary") or ""),
                 "updated": s.get("last_updated")}          # its offered version hasn't changed since then
         if plat == "hassio":
-            slug = uid.removesuffix("_version_latest").removesuffix("_update")
-            part = {"home_assistant_core": "core", "home_assistant_os": "os", "home_assistant_supervisor": "supervisor"}.get(slug)
+            slug = _app_slug(uid)
+            part = SYSTEM.get(slug)
             if part:
                 out.append({**base, "kind": part, "key": part, "name": {"core": "Home Assistant", "os": "Home Assistant OS", "supervisor": "Supervisor"}[part]})
             else:

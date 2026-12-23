@@ -302,7 +302,7 @@ class Live(unittest.TestCase):
             s["store"]["notes"][eid] = notes
 
     def one(self, now=None, apps=(), **kw):
-        with mock.patch.object(U, "read_apps", lambda: list(apps)):
+        with mock.patch.object(U, "read_apps", lambda slugs: [a for a in apps if a["slug"] in slugs]):
             return U.check(self.client, now=now or NOW, subscribed=False, **kw)["updates"][0]
 
     def test_app_waits_only_when_its_known_to_be_new(self):
@@ -336,6 +336,20 @@ class Live(unittest.TestCase):
         self.other("update.x", "hassio", "x_app_version_latest", "1.0", "1.1", "## 1.1\n- Fix the thing for good\n", title="X")
         c = codes(self.one(apps=[app]))
         self.assertTrue({"needs_ha", "removed", "stage"} <= set(c), c)
+
+    def test_app_facts_come_from_each_apps_own_info_page(self):
+        self.other("update.x", "hassio", "x_app_version_latest", "1.0", "1.1", "## 1.1\n- Fix the thing for good\n", title="X")
+        self.other("update.core", "hassio", "home_assistant_core_version_latest", "2026.12.3", "2026.12.3")
+        asked = []
+
+        def sup(path):                       # what the real Supervisor allows an app with normal rights
+            asked.append(path)
+            return {"name": "X", "url": "https://github.com/a/x", "homeassistant": "2027.1.0", "options": {"password": "hunter2"}} if path.endswith("/info") else None
+        with mock.patch("healthcheck.collect._supervisor", sup):
+            r = U.check(self.client, now=NOW, subscribed=False)["updates"][0]
+            self.assertNotIn("options", U.read_apps({"x_app"})[0])         # an app's settings hold passwords
+        self.assertEqual(set(asked), {"/addons/x_app/info"})
+        self.assertEqual((r["verdict"], r["reasons"][0]["code"], r["url"]), ("wait", "needs_ha", "https://github.com/a/x"))
 
     ESP = {"id": "d1", "name": "desk-lamp", "name_by_user": "Desk Lamp", "manufacturer": "espressif", "model": "esp32"}
 
