@@ -503,12 +503,29 @@ ALERT_ID = "ha_healthcheck_updates"
 ALERT_FILE = Path(os.environ.get("UPDATES_ALERTS", "/data/updates_alerts.json"))
 
 
-def watch(ha=None, *, result: dict | None = None, send=None, clear=None, path: Path | None = None) -> str:
+SECURITY_EVENT = "ha_healthcheck_security_update"
+
+
+def security_signal(row: dict) -> dict | None:
+    """What an automation needs to act on a waiting update whose notes mention a security fix, or None.
+    Only a hint: notes are untrusted, so this never installs anything. `official` is True for Home Assistant's own
+    apps only, and comes from the Supervisor's slug, never from the notes."""
+    if not row.get("security") or row.get("category") in ("core", "os", "supervisor"):
+        return None                                   # those have their own release rhythm and alerts
+    if any(x["level"] == R.WAIT and x["code"] != "new" for x in row["reasons"]):
+        return None                                   # pulled, older than yours, or needs a newer Home Assistant
+    ids = [e for e in row.get("entity_ids") or [] if e][:40]
+    return {"entity_ids": ids, "name": row["name"], "version": row["latest"], "official": row["repo"].startswith("app:core_")} if ids else None
+
+
+def watch(ha=None, *, result: dict | None = None, send=None, clear=None, fire=None, path: Path | None = None) -> str:
     """Twice a day. Speaks up when an update you're waiting on changes verdict, or a project is pulled for security.
-    New updates alone stay quiet: Home Assistant already shows those. The first run only takes notes."""
+    New updates alone stay quiet, unless their notes mention a security fix: that's said once per version, and an
+    event is fired inside Home Assistant for automations. The first run only takes notes of verdicts."""
     from .release_alerts import _plain
-    if send is None or clear is None:
+    if send is None or clear is None or fire is None:
         from .collect import rest_post
+        fire = fire or (lambda data: rest_post(f"/api/events/{SECURITY_EVENT}", data))
         send = send or (lambda title, msg: rest_post("/api/services/persistent_notification/create",
                                                      {"notification_id": ALERT_ID, "title": title, "message": msg}))
         clear = clear or (lambda: rest_post("/api/services/persistent_notification/dismiss", {"notification_id": ALERT_ID}))
@@ -531,6 +548,15 @@ def watch(ha=None, *, result: dict | None = None, send=None, clear=None, path: P
     names = {x["repo"]: x["name"] for x in result["warnings"] + result["updates"]}
     lines = [f"**{_plain(names[k])}** was pulled from the Marketplace as a security risk. Look into removing it."
              for k in danger if k not in (old or {}).get("danger", [])]
+    had = (old or {}).get("security")
+    had, fixes = had if isinstance(had, dict) else {}, {}
+    for r in result["updates"]:
+        signal = security_signal(r)
+        if signal:
+            fixes[r["repo"]] = r["latest"]
+            if had.get(r["repo"]) != r["latest"]:
+                fire(signal)
+                lines.append(f"**{_plain(r['name'])}** {_plain(r['latest'])}: its notes mention a security fix, so don't leave it too long.")
     if old and result.get("alerts"):
         for r in result["updates"]:
             was = old["rows"].get(r["repo"]) or {}
@@ -546,7 +572,7 @@ def watch(ha=None, *, result: dict | None = None, send=None, clear=None, path: P
         told = False
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"rows": rows, "danger": danger, "told": told}))
+    tmp.write_text(json.dumps({"rows": rows, "danger": danger, "security": fixes, "told": told}))
     tmp.replace(p)
     return "notified" if lines else "quiet"
 

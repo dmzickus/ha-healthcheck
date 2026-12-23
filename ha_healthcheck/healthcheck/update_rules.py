@@ -351,7 +351,7 @@ def decide(item: dict) -> dict:
         why.append({"level": SAFE, "code": "ok", "text": text})
     why.sort(key=lambda r: (-_RANK[r["level"]], r["code"] == "age"))     # "can't tell how old" is the least useful thing to lead with
     return {"verdict": verdict, "label": LABEL[verdict], "why": why[0]["text"], "reasons": why,
-            "info": "The notes mention a security fix." if fixes and not item.get("official") else None,
+            "security": fixes, "info": "The notes mention a security fix." if fixes and not item.get("official") else None,
             "quotes": [f"{v}: {b.rstrip(' (')}" for v, b in breaking[:5]], "min_ha": need if vtuple(need) else None}
 
 

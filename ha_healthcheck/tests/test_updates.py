@@ -19,7 +19,7 @@ from healthcheck import agent, agent_tools as T, radar_facts, update_rules as R,
 from tests.fake_ha import FakeHA, ago
 
 NOW = time.time()
-RULES_SHA256 = "22669f4c5759249a329bcf17769f88fcc6e540c912080db2504cd5eba0b8c216"   # same constant in dmzickus/update-radar tests/test_projects.py
+RULES_SHA256 = "cff7e29b9d90f9d8802e6aa590a24366a247f80ccc492f57c8585ffa50ee9d04"   # same constant in dmzickus/update-radar tests/test_projects.py
 
 GOOD = "### Bug fixes\n- Fix the login loop when a token expires\n- Add a sensor for the filter life\n"
 
@@ -443,7 +443,8 @@ class Live(unittest.TestCase):
 
     def watch(self, *rows, alerts=True, warnings=()):
         sent, cleared = [], []
-        out = U.watch(result={"updates": list(rows), "warnings": list(warnings), "alerts": alerts}, send=lambda t, m: sent.append(m),
+        self.fired = []
+        out = U.watch(result={"updates": list(rows), "warnings": list(warnings), "alerts": alerts}, send=lambda t, m: sent.append(m), fire=self.fired.append,
                       clear=lambda: cleared.append(1), path=self.tmp / "al.json")
         return out, sent, cleared
 
@@ -457,6 +458,42 @@ class Live(unittest.TestCase):
         self.assertEqual(self.watch(self.row("safe"))[0], "quiet")                 # once
         self.assertEqual(self.watch(self.row("wait", v="1.2"))[0], "quiet")        # a new version isn't a change of mind
         self.assertEqual(self.watch()[2], [1])                                     # all installed: tidy up
+
+    def sec(self, v="1.1", repo="a/one", cat="integration", why=("new", "wait"), **k):
+        return {**self.row("wait", v, repo), "security": True, "category": cat, "entity_ids": ["update.one"],
+                "reasons": [{"code": why[0], "level": why[1]}], **k}
+
+    def test_security_fix_is_signalled_once_per_version(self):
+        out, sent, _ = self.watch(self.sec(), alerts=False)                         # also on the very first run, and never paid
+        self.assertEqual((out, self.fired), ("notified", [{"entity_ids": ["update.one"], "name": "a/one <b>", "version": "1.1", "official": False}]))
+        self.assertIn("security fix", sent[0])
+        self.watch(self.sec())
+        self.assertEqual(self.fired, [])
+        self.watch(self.sec(v="1.2"))
+        self.assertEqual(self.fired[0]["version"], "1.2")
+
+    def test_only_home_assistants_own_apps_count_as_official(self):
+        for repo, want in (("app:core_mosquitto", True), ("app:5c53de3b_core_esphome", False), ("app:local_core_x", False), ("core_x/core_y", False)):
+            self.assertIs(U.security_signal(self.sec(repo=repo, cat="app"))["official"], want)
+
+    def test_no_signal_when_installing_would_be_wrong(self):
+        for why in (("security", "wait"), ("downgrade", "wait"), ("needs_ha", "wait")):
+            self.assertIsNone(U.security_signal(self.sec(why=why)))
+        for cat in ("core", "os", "supervisor"):
+            self.assertIsNone(U.security_signal(self.sec(cat=cat)))
+        self.assertIsNone(U.security_signal(self.sec(security=False)))
+        self.assertIsNone(U.security_signal(self.sec(entity_ids=[])))
+
+    def test_a_failed_signal_is_tried_again(self):
+        with self.assertRaises(OSError):
+            U.watch(result={"updates": [self.sec()], "warnings": [], "alerts": True}, send=print, clear=print,
+                    fire=mock.Mock(side_effect=OSError("restarting")), path=self.tmp / "al.json")
+        self.watch(self.sec())
+        self.assertEqual(len(self.fired), 1)
+
+    def test_security_signal_from_real_notes(self):
+        self.other("update.m", "hassio", "core_mosquitto_version_latest", "7.1.3", "7.1.4", "## 7.1.4\n- Fixes CVE-2026-1234 in the broker\n", title="Mosquitto broker")
+        self.assertEqual(U.security_signal(self.one()), {"entity_ids": ["update.m"], "name": "Mosquitto broker", "version": "7.1.4", "official": True})
 
     def test_security_warnings_are_never_paid(self):
         self.watch(self.row("wait"), alerts=False)

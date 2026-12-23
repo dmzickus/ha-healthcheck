@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0
+
+- **Update alerts** now also tell you once when a waiting update looks security-related.
+- For automations: that also fires the event `ha_healthcheck_security_update` inside Home Assistant (`entity_ids`, `name`, `version`, `official`). See the docs.
+
 ## 0.13.2
 
 - Fixed: the update list couldn't see which apps need a newer Home Assistant, are experimental, or lost their app store. It now asks for each app separately.

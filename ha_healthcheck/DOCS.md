@@ -29,7 +29,12 @@ devices, device firmware, and Home Assistant with its system parts.
 It installs nothing, and this check never sends which projects you have. Safe isn't a promise: back up first.
 
 **ESPHome**: breaking changes are matched to the parts each device's YAML uses. **Device firmware** often comes
-without notes, so expect Read this first. **Update alerts** (on by default) tell you when a verdict changes.
+without notes, so expect Read this first. **Update alerts** (on by default) tell you when a verdict changes
+or a waiting update's notes mention a security fix.
+
+For automations, a security fix also fires `ha_healthcheck_security_update` once per version, with `entity_ids`,
+`name`, `version` and `official` (true only for Home Assistant's own apps). Release notes are written by the project
+itself, so ask before installing when `official` is false. It stays inside your Home Assistant.
 
 ## Known problems
 
