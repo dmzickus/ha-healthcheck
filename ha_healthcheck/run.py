@@ -50,5 +50,8 @@ if "1" in (os.environ["RELEASE_ALERTS"], os.environ["UPDATE_ALERTS"]):
     # Downloads public release notes only and matches them on this machine; see release_alerts.py and updates.py.
     from healthcheck.release_alerts import loop as alerts_loop  # noqa: E402
     threading.Thread(target=alerts_loop, daemon=True).start()
+if os.environ["UPDATE_ALERTS"] == "1":
+    from healthcheck.updates import loop as updates_loop  # noqa: E402
+    threading.Thread(target=updates_loop, daemon=True).start()     # sensor.health_check_updates + update alerts
 
 serve()

@@ -7,6 +7,7 @@ to send a short email, and that email is scrubbed: it names kinds of problems, n
 
 Problems watched:
 - an integration that was loading fine now fails to (seen on two checks in a row, so restarts don't alert)
+- an app that was running stopped (also two checks in a row)
 - 10+ more entities of one integration went unavailable since the last check
 - no automatic backup in 3 days (only if automatic backups are set up)
 - disk over 90% full
@@ -51,6 +52,19 @@ def save(st: dict):
     tmp.replace(STATE_FILE)
 
 
+def _apps(reg: dict) -> dict:
+    """{slug: {"name", "state"}} of the installed apps; {} when the Supervisor can't be asked."""
+    from .collect import _supervisor
+    out = {}
+    for e, x in reg.items():
+        slug = str((x or {}).get("unique_id") or "").removesuffix("_version_latest")
+        if e.startswith("update.") and x.get("platform") == "hassio" and not slug.startswith("home_assistant_"):
+            info = _supervisor(f"/addons/{slug}/info")
+            if isinstance(info, dict) and info.get("state"):
+                out[slug] = {"name": str(info.get("name") or slug)[:80], "state": info["state"]}
+    return out
+
+
 def snapshot(ha, disk=None) -> dict:
     entries = T._entries(ha)
     reg = T._registry(ha)
@@ -67,6 +81,7 @@ def snapshot(ha, disk=None) -> dict:
         "entries": {e: {"state": x.get("state"), "title": x.get("title") or x.get("domain")}
                     for e, x in entries.items() if not x.get("disabled_by")},
         "unavailable": unav,
+        "apps": _apps(reg),
         "last_auto_backup": b.get("last_completed_automatic_backup"),
         "auto_backups": bool((b.get("backups") or []) or b.get("last_completed_automatic_backup")),
         "repairs": sorted(f"{x.get('domain')}.{x.get('issue_id')}" for x in repairs if not x.get("dismissed_version")),
@@ -91,6 +106,12 @@ def problems(prev: dict | None, cur: dict, pending: dict) -> tuple[list[dict], d
                         "text": f"{x['title']} stopped working ({x['state'].replace('_', ' ')})"})
         elif x["state"] in BAD and was in BAD:
             pass                                # was already broken before we watched
+    for a, x in (cur.get("apps") or {}).items():
+        was = ((prev.get("apps") or {}).get(a) or {}).get("state")
+        if x["state"] != "started" and was == "started":
+            nxt[f"app:{a}"] = True              # may just be updating or restarting: wait one more check
+        elif x["state"] != "started" and pending.get(f"app:{a}"):
+            out.append({"key": f"app:{a}", "kind": "app", "text": f"The app {x['name']} isn't running anymore"})
     for e, n in cur["unavailable"].items():
         jump = n - prev["unavailable"].get(e, 0)
         if jump >= UNAVAILABLE_JUMP and e not in nxt:

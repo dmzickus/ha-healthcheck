@@ -64,6 +64,23 @@ class WatchTest(unittest.TestCase):
         found, _ = watch.problems(prev, cur, {})
         self.assertEqual(found[0]["text"], "28 entities from Alexa went unavailable")
 
+    def test_app_that_stops_running(self):
+        snap = lambda state: {"entries": {}, "unavailable": {}, "repairs": [], "auto_backups": False, "last_auto_backup": None,  # noqa: E731
+                              "disk_pct": None, "apps": {"core_mosquitto": {"name": "Mosquitto broker", "state": state}}}
+        found, wait = watch.problems(snap("started"), snap("error"), {})
+        self.assertEqual((found, wait), ([], {"app:core_mosquitto": True}))        # may be mid-update
+        found, _ = watch.problems(snap("error"), snap("error"), wait)
+        self.assertEqual((found[0]["kind"], found[0]["text"]), ("app", "The app Mosquitto broker isn't running anymore"))
+        self.assertEqual(watch.problems(snap("error"), snap("started"), wait), ([], {}))
+        old = {k: v for k, v in snap("x").items() if k != "apps"}                  # a snapshot from before this existed
+        self.assertEqual(watch.problems(old, snap("stopped"), {}), ([], {}))
+
+    def test_apps_are_read_one_by_one(self):
+        reg = {"update.m": {"platform": "hassio", "unique_id": "core_mosquitto_version_latest"}, "update.c": {"platform": "hassio", "unique_id": "home_assistant_core_version_latest"},
+               "sensor.x": {"platform": "hassio", "unique_id": "y"}}
+        with mock.patch("healthcheck.collect._supervisor", lambda p: {"name": "Mosquitto broker", "state": "started"} if p == "/addons/core_mosquitto/info" else 1 / 0):
+            self.assertEqual(watch._apps(reg), {"core_mosquitto": {"name": "Mosquitto broker", "state": "started"}})
+
 
 if __name__ == "__main__":
     unittest.main()

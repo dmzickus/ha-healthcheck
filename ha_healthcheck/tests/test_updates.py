@@ -461,7 +461,7 @@ class Live(unittest.TestCase):
 
     def sec(self, v="1.1", repo="a/one", cat="integration", why=("new", "wait"), **k):
         return {**self.row("wait", v, repo), "security": True, "category": cat, "entity_ids": ["update.one"],
-                "reasons": [{"code": why[0], "level": why[1]}], **k}
+                "reasons": [{"code": why[0], "level": why[1], "text": why[0]}], **k}
 
     def test_security_fix_is_signalled_once_per_version(self):
         out, sent, _ = self.watch(self.sec(), alerts=False)                         # also on the very first run, and never paid
@@ -504,6 +504,50 @@ class Live(unittest.TestCase):
             self.assertTrue(s["official"])
             self.assertFalse(s["clean"])
             self.assertIn(says, s["why"])
+
+    # ---------- the sensor automations use ----------
+    def test_flags_ignore_age_and_missing_firmware_notes_only(self):
+        r = lambda code, cat="app": {"category": cat, "reasons": [{"code": code, "level": "read", "text": code}]}  # noqa: E731
+        for code in ("new", "age", "security_fix", "ok", "stage", "abandoned"):
+            self.assertEqual(U.flags(r(code)), [], code)
+        for code in ("breaking", "major", "no_notes", "gap", "needs_ha", "security", "downgrade", "reports", "error", "foreign", "odd", "restart", "removed"):
+            self.assertTrue(U.flags(r(code)), code)
+        self.assertEqual(U.flags(r("no_notes", "device")), [])
+        self.assertTrue(U.flags(r("breaking", "device")))
+
+    def test_sensor_lists_every_entity(self):
+        rows = [self.sec(why=("breaking", "read"), entity_ids=["update.a", "update.b"]), self.sec(entity_ids=["update.c"]), self.sec(entity_ids=[])]
+        rows[0]["reasons"][0]["text"] = "x" * 500
+        rows[1]["reasons"][0]["text"] = "new"
+        s = U.sensor_state({"updates": rows}, NOW)
+        self.assertEqual(s["state"], 2)
+        self.assertEqual([(x["e"], x["ok"], len(x["why"])) for x in s["attributes"]["updates"]], [("update.a", False, 160), ("update.b", False, 160), ("update.c", True, 0)])
+        big = U.sensor_state({"updates": [self.sec(why=("breaking", "read"), entity_ids=[f"update.some_long_device_name_{i}" for i in range(90)])]}, NOW)
+        big["attributes"]["updates"] = [{**x, "why": "y" * 160} for x in big["attributes"]["updates"]]
+        self.assertLess(len(json.dumps(big["attributes"])), 16384)
+
+    def run_tick(self, st, states, now=NOW, result=None):
+        ha, posted, watched, checks = mock.Mock(), [], [], []
+        ha.get.return_value = states
+        did = U.tick(st, ha=ha, now=now, post=lambda p, b: posted.append((p, b)), watcher=watched.append,
+                     checker=lambda h: checks.append(1) or result or {"updates": [], "warnings": []})
+        self.assertEqual(len(watched), len(posted))
+        return did, len(checks), posted
+
+    def test_tick_only_checks_when_something_changed(self):
+        up = lambda v: {"entity_id": "update.a", "state": "on", "attributes": {"latest_version": v}}  # noqa: E731
+        there, st = {"entity_id": U.SENSOR, "state": "0"}, {}
+        self.assertEqual(self.run_tick(st, [up("1")])[:2], (True, 1))
+        self.assertEqual(self.run_tick(st, [up("1"), there], NOW + 300)[:2], (False, 0))
+        self.assertEqual(self.run_tick(st, [up("2"), there], NOW + 600)[:2], (True, 1))         # a new version
+        self.assertEqual(self.run_tick(st, [up("2")], NOW + 900)[:2], (True, 1))                # Home Assistant restarted: sensor gone
+        self.assertEqual(self.run_tick(st, [up("2"), there], NOW + 1200 + U.RECHECK)[:2], (True, 1))
+        self.assertEqual(self.run_tick(st, [], NOW + 1300 + U.RECHECK)[:2], (False, 0))         # still starting
+
+    def test_tick_never_publishes_all_clear_after_an_error(self):
+        st = {}
+        did, _, posted = self.run_tick(st, [{"entity_id": "update.a", "state": "on", "attributes": {}}], result={"error": "x", "updates": [], "warnings": []})
+        self.assertEqual((did, posted, st), (False, [], {}))
 
     def test_security_warnings_are_never_paid(self):
         self.watch(self.row("wait"), alerts=False)

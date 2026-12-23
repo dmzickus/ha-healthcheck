@@ -498,12 +498,71 @@ def check(ha, *, fetch=None, now: float | None = None, seen_path: Path | None = 
             "alerts": entitled("alerts", shared, subscribed), "ha_version": data["ha_version"]}
 
 
+# ---------- a sensor automations can ask: may this be installed without a look? ----------
+SENSOR = "sensor.health_check_updates"
+RECHECK = 6 * 3600
+MAX_LISTED = 40                 # keeps the attributes under the recorder's 16 KB; the rest reads as "not checked"
+
+
+def sensor_state(result: dict, now: float | None = None) -> dict:
+    """One line per waiting update entity: e(ntity), v(ersion), ok, why. `ok` says nothing about age; that's for the automation."""
+    rows = []
+    for r in result["updates"]:
+        bad = flags(r)
+        rows += [{"e": e, "v": r["latest"], "ok": not bad, "why": bad[0]["text"][:160] if bad else ""} for e in r.get("entity_ids") or [] if e]
+    return {"state": sum(not x["ok"] for x in rows),
+            "attributes": {"friendly_name": "Updates to look at first", "icon": "mdi:update", "unit_of_measurement": "updates",
+                           "checked": datetime.fromtimestamp(now or time.time(), timezone.utc).isoformat(timespec="seconds"), "updates": rows[:MAX_LISTED]}}
+
+
+def tick(st: dict, *, ha=None, post=None, watcher=None, now=None, checker=None) -> bool:
+    """Every few minutes: one local request to see what's waiting. Only when that changed, the sensor is gone (Home Assistant
+    restarted) or six hours passed is everything checked again. True if it was."""
+    now = now or time.time()
+    if ha is None:
+        from .agent_tools import HA
+        ha = HA()
+    states = [s for s in ha.get("/api/states") or [] if isinstance(s, dict)]
+    if not states:
+        return False
+    waiting = sorted((s["entity_id"], str((s.get("attributes") or {}).get("latest_version"))) for s in states
+                     if str(s.get("entity_id")).startswith("update.") and s.get("state") == "on")
+    there = any(s.get("entity_id") == SENSOR for s in states)
+    if there and st.get("waiting") == waiting and now - st.get("at", 0) < RECHECK:
+        return False
+    result = (checker or check)(ha)
+    if result.get("error") and waiting:
+        return False                                  # no answer: leave the old sensor to go stale, never publish "all clear"
+    (post or ha.post)(f"/api/states/{SENSOR}", sensor_state(result, now))
+    st.update(waiting=waiting, at=now)
+    (watcher or (lambda r: watch(result=r)))(result)
+    return True
+
+
+def loop(every: float = 300):
+    time.sleep(60)
+    st: dict = {}
+    while True:
+        try:
+            tick(st)
+        except Exception as e:      # usually Home Assistant restarting; the next round tries again
+            print(f"[updates] couldn't refresh: {e!r}", flush=True)
+        time.sleep(every)
+
+
 # ---------- alerts: tell Home Assistant when a verdict changes ----------
 ALERT_ID = "ha_healthcheck_updates"
 ALERT_FILE = Path(os.environ.get("UPDATES_ALERTS", "/data/updates_alerts.json"))
 
 
 SECURITY_EVENT = "ha_healthcheck_security_update"
+
+
+def flags(row: dict) -> list:
+    """The reasons someone should look before installing: anything beyond its age, a security fix, or what the project
+    itself is like. Firmware almost never has notes, so that alone isn't one (it would flag every update)."""
+    skip = {"new", "age", "security_fix", "ok", "stage", "abandoned"} | ({"no_notes"} if row.get("category") == "device" else set())
+    return [x for x in row["reasons"] if x["code"] not in skip]
 
 
 def security_signal(row: dict) -> dict | None:
@@ -514,15 +573,14 @@ def security_signal(row: dict) -> dict | None:
         return None                                   # those have their own release rhythm and alerts
     if any(x["level"] == R.WAIT and x["code"] != "new" for x in row["reasons"]):
         return None                                   # pulled, older than yours, or needs a newer Home Assistant
-    # Anything beyond "it's new" and "it fixes a security problem" (breaking changes, missing notes, a big jump...) = not clean.
-    other = [x for x in row["reasons"] if x["code"] not in ("new", "age", "security_fix", "ok")]
+    other = flags(row)
     ids = [e for e in row.get("entity_ids") or [] if e][:40]
     return {"entity_ids": ids, "name": row["name"], "version": row["latest"], "official": row["repo"].startswith("app:core_"),
             "clean": not other, "why": other[0]["text"][:240] if other else ""} if ids else None
 
 
 def watch(ha=None, *, result: dict | None = None, send=None, clear=None, fire=None, path: Path | None = None) -> str:
-    """Twice a day. Speaks up when an update you're waiting on changes verdict, or a project is pulled for security.
+    """Runs after every check. Speaks up when an update you're waiting on changes verdict, or a project is pulled for security.
     New updates alone stay quiet, unless their notes mention a security fix: that's said once per version, and an
     event is fired inside Home Assistant for automations. The first run only takes notes of verdicts."""
     from .release_alerts import _plain

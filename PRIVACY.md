@@ -25,9 +25,9 @@ add-on asks your own Home Assistant what you have, which updates are waiting, an
 downloads one public file, `check.spotty-connection.fun/api/radar/projects`, with short summaries
 for popular projects. **That request is all that leaves:** it's the same file for everyone and doesn't
 say what you have installed (like any web request, the server sees your IP address and the add-on
-version). It's downloaded when you open the add-on's page, when Caretaker plans an update, and twice a day
-for **Update alerts** (one Home Assistant notification when a verdict changes or the notes mention a security fix, plus an event inside
-your own Home Assistant for automations; the option turns them off). When Home Assistant itself has an update waiting, it also
+version). It's downloaded when you open the add-on's page, when Caretaker plans an update, and a few
+times a day for **Update alerts** (one Home Assistant notification when a verdict changes or the notes mention a security fix, plus an event and
+a sensor inside your own Home Assistant for automations; the option turns them off). When Home Assistant itself has an update waiting, it also
 downloads the public bug report list described below.
 For ESPHome devices, the add-on reads their YAML files here to see which parts they use; nothing from
 them is sent. When each

@@ -174,10 +174,8 @@ def loop():
         except Exception:
             traceback.print_exc()
         try:
-            from .updates import remember, watch
-            if os.environ.get("UPDATE_ALERTS", "1") == "1":
-                watch()         # says so when an update's verdict changes (updates.py)
-            else:
+            if os.environ.get("UPDATE_ALERTS", "1") != "1":     # otherwise updates.loop does this
+                from .updates import remember
                 remember()      # only note which versions are on offer; stays here
         except Exception as e:
             print(f"[updates] couldn't look at the Marketplace: {e!r}", flush=True)

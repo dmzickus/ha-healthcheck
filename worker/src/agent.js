@@ -125,7 +125,7 @@ export function cleanMove(m, chat = false) {
 
 // POST /api/agent/notify — the add-on's hourly watch found new problems. We only get problem kinds and
 // counts (never names or details) and email the owner a nudge to open the add-on. Max 6 a day.
-const KINDS = { integration: "An integration stopped working", unavailable: "A batch of devices went unavailable",
+const KINDS = {  app: "An app stopped running",integration: "An integration stopped working", unavailable: "A batch of devices went unavailable",
   backup: "Automatic backups stopped", disk: "The disk is nearly full", repair: "Home Assistant raised a new repair issue" };
 
 export async function notify(req, env, ctx, fetchImpl = fetch) {

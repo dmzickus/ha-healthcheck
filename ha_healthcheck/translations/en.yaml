@@ -16,7 +16,7 @@ configuration:
   update_alerts:
     name: Update alerts
     description: >-
-      Twice a day, check the updates you haven't installed yet and show a notification when one changes
+      Every few hours, check the updates you haven't installed yet and show a notification when one changes
       between Safe, Read this first and Wait. Worked out on this device. Warnings about projects pulled
       for security reasons are part of this.
   agent_mode:

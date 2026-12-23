@@ -37,6 +37,11 @@ For automations, a security fix also fires `ha_healthcheck_security_update` once
 flagged, like a breaking change) and `why`. Release notes are written by the project
 itself, so ask before installing unless `official` and `clean` are both true. It stays inside your Home Assistant.
 
+`sensor.health_check_updates` counts the waiting updates that need a look first. Its `updates` attribute has one line per
+update: `e` (entity), `v` (version), `ok`, and `why` when it isn't. `checked` is when it last looked. `ok` ignores how new a
+version is, and firmware without notes counts as ok, because almost none has any. Treat a missing line, another version or
+an old `checked` as "not checked".
+
 ## Known problems
 
 Open reports from Home Assistant's public bug tracker about the integrations you use, for the version you

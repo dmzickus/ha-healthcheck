@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0
+
+- New sensor `sensor.health_check_updates`: which waiting updates need a look first, and why. An automation can use it to install only the rest. See the docs.
+- Update alerts now arrive within minutes of a new version showing up, not up to 12 hours later.
+- Caretaker's hourly check also notices when an app stops running.
+
 ## 0.14.1
 
 - The `ha_healthcheck_security_update` event now has `clean` and `why`, so an automation can stop when the update was also flagged for something else.
