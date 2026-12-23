@@ -31,7 +31,7 @@ const env = (extra = {}) => {
 const ctx = { waitUntil() {} };
 const post = (e, body, tok) => worker.fetch(new Request(`${AUD}/api/radar/projects`, { method: "POST", headers: tok ? { authorization: `Bearer ${tok}` } : {}, body: typeof body === "string" ? body : JSON.stringify(body) }), e, ctx);
 const get = (e) => worker.fetch(new Request(`${AUD}/api/radar/projects`), e, ctx);
-const v = (x = {}) => ({ v: "1.1.0", published: "2026-12-22T19:17:19Z", usable: true, breaking: false, min_ha: null, summary: "Fixes the login loop.", ...x });
+const v = (x = {}) => ({ v: "1.1.0", published: "2026-12-22T19:17:19Z", usable: true, breaking: false, security: false, min_ha: null, summary: "Fixes the login loop.", ...x });
 const list = (x) => ({ schema: 1, generated: "now", projects: { "a/one": { versions: [v(x)] } } });
 
 test("publish then read: same list for everyone, split off unless switched on", async () => {
@@ -68,7 +68,14 @@ test("markup, links and odd types don't get through", () => {
   assert.equal(clean({ usable: "true", breaking: 1 }).usable, false);
   assert.equal(clean({ min_ha: "2026.12\"><b>" }).min_ha, null);
   assert.equal(clean({ published: "soon" }).published, null);
-  assert.deepEqual(Object.keys(clean({ evil: 1 })).sort(), ["breaking", "min_ha", "published", "summary", "usable", "v"]);
+  assert.deepEqual(Object.keys(clean({ evil: 1 })).sort(), ["breaking", "min_ha", "published", "security", "summary", "usable", "v"]);
+});
+
+test("ESPHome changes: kept clean, refused when the shape is wrong", () => {
+  const ok = validateProjects({ ...list(), esphome: { "2026.12": [{ c: ["wifi", "bad one", 5], t: "Add <b>x</b>", evil: 1 }, null, { c: "wifi", t: "x" }] } });
+  assert.deepEqual(ok.esphome, { "2026.12": [{ c: ["wifi"], t: "Add bx/b" }] });
+  for (const bad of [null, [], { "12": [] }, { "2026.12": {} }]) assert.equal(validateProjects({ ...list(), esphome: bad }), null);
+  assert.deepEqual(validateProjects(list()).esphome, {});
 });
 
 const bug = (x = {}) => ({ n: 198681, title: "HEOS fails to load", version: "2026.12.2", regression: true, ...x });

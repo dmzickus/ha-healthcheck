@@ -169,12 +169,16 @@ def loop():
     time.sleep(random.uniform(180, 900))
     while True:
         try:
-            check_once()
+            if os.environ.get("RELEASE_ALERTS", "1") == "1":
+                check_once()
         except Exception:
             traceback.print_exc()
         try:
-            from .updates import remember   # note which project versions are on offer; stays here
-            remember()
+            from .updates import remember, watch
+            if os.environ.get("UPDATE_ALERTS", "1") == "1":
+                watch()         # says so when an update's verdict changes (updates.py)
+            else:
+                remember()      # only note which versions are on offer; stays here
         except Exception as e:
             print(f"[updates] couldn't look at the Marketplace: {e!r}", flush=True)
         time.sleep(CHECK_EVERY + random.uniform(0, 1800))

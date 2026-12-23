@@ -114,10 +114,20 @@ export function validateProjects(b) {
       // Shown as text on people's own Home Assistant. No markup or links, whatever the notes said.
       const summary = typeof v.summary === "string" && !/[<>]|https?:|www\./i.test(v.summary) ? v.summary.slice(0, 240) : "";
       return { v: v.v.slice(0, 60), published: DATE.test(v.published || "") ? v.published : null, usable: v.usable === true,
-        breaking: v.breaking === true, min_ha: HA_VER.test(v.min_ha || "") ? v.min_ha : null, summary };
+        breaking: v.breaking === true, security: v.security === true, min_ha: HA_VER.test(v.min_ha || "") ? v.min_ha : null, summary };
     }) };
   }
-  return { schema: 1, generated: typeof b.generated === "string" ? b.generated.slice(0, 40) : "", projects };
+  // ESPHome's breaking changes per month, each with the components it touches. Matched on people's own machines.
+  const esphome = {};
+  if (b.esphome !== undefined) {
+    if (!b.esphome || typeof b.esphome !== "object" || Array.isArray(b.esphome) || Object.keys(b.esphome).length > 60) return null;
+    for (const [month, items] of Object.entries(b.esphome)) {
+      if (!/^20\d\d\.\d{1,2}$/.test(month) || !Array.isArray(items) || items.length > 200) return null;
+      esphome[month] = items.filter((x) => x && Array.isArray(x.c) && typeof x.t === "string").map((x) => ({
+        c: x.c.filter((c) => typeof c === "string" && /^[\w-]{1,60}$/.test(c)).slice(0, 20), t: x.t.replace(/[<>]/g, "").slice(0, 160) }));
+    }
+  }
+  return { schema: 1, generated: typeof b.generated === "string" ? b.generated.slice(0, 40) : "", projects, esphome };
 }
 
 async function authorized(req, env, opts) {

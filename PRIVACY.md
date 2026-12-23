@@ -19,13 +19,17 @@ file contents. The add-on reads your config folder read-only for this.
 A custom integration can still be named in a *finding* if something is wrong with it (for example
 "localtuya failed to start"). You see every finding before you press Send.
 
-**"Will an update break my setup?" (custom integrations and dashboard cards):** worked out on your
-machine. The add-on asks your own Home Assistant which community projects you have, which updates
-are waiting, and for their release notes (Home Assistant gets those from GitHub itself). It also
+**"Will an update break my setup?":** worked out on your machine, for everything that can be updated. The
+add-on asks your own Home Assistant what you have, which updates are waiting, and for their release notes
+(Home Assistant gets those from GitHub itself). It also
 downloads one public file, `check.spotty-connection.fun/api/radar/projects`, with short summaries
 for popular projects. **That request is all that leaves:** it's the same file for everyone and doesn't
 say what you have installed (like any web request, the server sees your IP address and the add-on
-version). It's downloaded when you open the add-on's page or have Caretaker plan an update. When each
+version). It's downloaded when you open the add-on's page, when Caretaker plans an update, and twice a day
+for **Update alerts** (one Home Assistant notification when a verdict changes; the option turns them off). When Home Assistant itself has an update waiting, it also
+downloads the public bug report list described below.
+For ESPHome devices, the add-on reads their YAML files here to see which parts they use; nothing from
+them is sent. When each
 version first showed up is remembered in a file on your machine. If your project isn't in the
 public file, you still get a verdict, just no summary. The summaries are written by Google's Gemini
 from public release notes; nothing about you is involved.

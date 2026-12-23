@@ -548,15 +548,19 @@ def _w_upsert(kind):
 F_SPECIFIC, F_BACKUP = 2, 8      # Home Assistant's UpdateEntityFeature bits
 
 
-def _community(ha, entity_id):
-    """Update Radar's row for a custom integration or card, or None if this update isn't one (or can't be checked)."""
-    if not str(((_states(ha).get(entity_id) or {}).get("attributes") or {}).get("release_url") or "").startswith("https://github.com/"):
-        return None
-    if (_registry(ha).get(entity_id) or {}).get("platform") not in ("marketplace", "hacs"):
-        return None
+def _radar_row(ha, entity_id):
+    """Update Radar's row for this update (anything but Home Assistant itself, which has its own check), or None."""
     from . import updates
-    row = next((r for r in updates.check(ha)["updates"] if r["entity_id"] == entity_id), None)
-    return row or {"verdict": "read", "label": "Read this first", "why": "Couldn't check the release notes.", "url": None}
+    try:
+        return next((r for r in updates.check(ha)["updates"] if entity_id in (r.get("entity_ids") or [])), None)
+    except Exception as e:
+        print(f"[agent] Update Radar couldn't check {entity_id}: {e!r}", flush=True)
+        return {"verdict": "read", "label": "Read this first", "why": "Couldn't check the release notes.", "url": None}
+
+
+def _is_community(row) -> bool:
+    """A Marketplace project: those can be put back to an older version."""
+    return bool(row) and row.get("category") in ("integration", "plugin", "theme", "template")
 
 
 def _backup_now(ha, seconds=15 * 60):
@@ -609,7 +613,7 @@ def _w_install_update():
                     return False, ("Update Radar says these break your setup; fix them first: "
                                    + "; ".join(snap["radar"]["fix_first"][:5])), None
         else:
-            snap["community"] = _community(ha, eid)
+            snap["community"] = _radar_row(ha, eid)
             c = snap["community"]
             if c and c["verdict"] == "wait" and not a.get("accept_flagged"):
                 return False, f"Update Radar says wait: {c['why']}", None
@@ -625,7 +629,9 @@ def _w_install_update():
             lines += [f"  - from the notes: {q}" for q in (c.get("quotes") or [])[:4]]
             if c.get("url"):
                 lines.append(f"Release notes: {c['url']}")
-            if s["can_go_back"]:
+            if c.get("info"):
+                lines.append(c["info"])
+            if s["can_go_back"] and _is_community(c):
                 lines.append(f"Undo puts version {s['from']} back.")
         if s["core"]:
             r = s["radar"]
@@ -647,7 +653,7 @@ def _w_install_update():
         if not s["own_backup"]:
             _backup_now(ha)
             ha.post("/api/services/update/install", {"entity_id": a["entity_id"]})
-            if s["community"] and s["can_go_back"]:
+            if _is_community(s["community"]) and s["can_go_back"]:
                 return {"tool": "install_update", "entity_id": a["entity_id"], "version": s["from"]}
             return None
         try:
@@ -670,7 +676,7 @@ def _w_install_update():
             return False, f"still not on {s['to']} after waiting; check Settings → System → Updates"
         _wait(lambda: False, 120 if s["core"] else 30, 10)   # let integrations finish starting
         after = _health(ha)
-        restart = s["community"] and any(r.get("status") == "pending-restart" and r.get("installed_version") == s["to"]
+        restart = _is_community(s["community"]) and any(r.get("status") == "pending-restart" and r.get("installed_version") == s["to"]
                                          for r in _store(ha))
         broke = [s["before"]["titles"].get(e, e) for e in s["before"]["loaded"] if e not in after["loaded"]]
         worse = after["unavailable"] - s["before"]["unavailable"]
@@ -796,7 +802,7 @@ WRITE = {
                               "(dashboard = url_path, empty for the default). Owner sees a diff; undo restores the dashboard.",
                               {"dashboard": "str?", "view": "dict"}),
     "install_update": (_w_install_update(), "high", "Install one pending update (update.* entity) with a backup first, then compare health. "
-                       "Core updates are refused while Update Radar has fix-first items, and custom integrations or cards while it says "
+                       "Core updates are refused while Update Radar has fix-first items, and anything else while it says "
                        "Wait, unless accept_flagged is true.",
                        {"entity_id": "str", "accept_flagged": "bool?"}),
 }

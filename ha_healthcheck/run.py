@@ -44,8 +44,10 @@ if os.environ.get("CARETAKER_KEY"):
         from healthcheck.watch import start as watch_start  # noqa: E402
         watch_start(os.environ["CARETAKER_KEY"])
 
-if opts.get("release_alerts", True):
-    # Downloads public release notes only and matches them on this machine; see release_alerts.py.
+os.environ["RELEASE_ALERTS"] = "1" if opts.get("release_alerts", True) else "0"
+os.environ["UPDATE_ALERTS"] = "1" if opts.get("update_alerts", True) else "0"
+if "1" in (os.environ["RELEASE_ALERTS"], os.environ["UPDATE_ALERTS"]):
+    # Downloads public release notes only and matches them on this machine; see release_alerts.py and updates.py.
     from healthcheck.release_alerts import loop as alerts_loop  # noqa: E402
     threading.Thread(target=alerts_loop, daemon=True).start()
 

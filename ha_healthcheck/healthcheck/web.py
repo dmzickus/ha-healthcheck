@@ -36,7 +36,7 @@ pre{background:#f5f5f7;padding:1rem;border-radius:8px;max-height:420px;overflow:
 </div>
 <div id="result"></div>
 <h2>Will an update break my setup?</h2>
-<p><small>Your custom integrations and dashboard cards. Checked on this device. This list isn’t sent anywhere.</small></p>
+<p><small>Everything in Home Assistant with an update waiting: custom integrations and cards, apps, ESPHome, device firmware and Home Assistant itself. Checked on this device. This list isn’t sent anywhere.</small></p>
 <div id="ups" aria-live="polite"><p>Checking…</p></div>
 <h2>Known problems</h2>
 <p><small>What other people reported about the integrations you use. Public reports, matched on this device.</small></p>
@@ -82,11 +82,13 @@ care();
 
 async function ups(){ const c=$('ups'); let j; try{j=await (await fetch('updates')).json();}catch(e){j={error:'Couldn’t load the list.'};}
   if(j.error){c.innerHTML='<p class="note">'+esc(j.error)+'</p>';return;}
-  const link=u=>/^https:\\/\\/github\\.com\\//.test(u||'')?' <a target="_blank" rel="noopener noreferrer" href="'+esc(u)+'">Release notes</a>':'';
+  const KIND={integration:'custom integration',plugin:'card',theme:'theme',template:'template',app:'app',esphome:'ESPHome device',device:'device firmware',core:'system',os:'system',supervisor:'system'};
+  const link=(u,k)=>/^https:\\/\\/[a-z0-9.-]+\\//i.test(u||'')?' <a target="_blank" rel="noopener noreferrer" href="'+esc(u)+'">'+(k==='app'?'About this app':'Release notes')+'</a>':'';
   let h=j.updates.length?'':'<p>All '+j.installed+' are up to date.</p>';
   j.updates.forEach(u=>{const v=['safe','read','wait'].includes(u.verdict)?u.verdict:'read';
-    h+='<div class="up '+v+'"><span class="tag">'+esc(u.label)+'</span> · <b>'+esc(u.name)+'</b> <small>'+esc(u.installed)+' → '+esc(u.latest)+'</small><p>'+esc(u.why)+link(u.url)+'</p>';
+    h+='<div class="up '+v+'"><span class="tag">'+esc(u.label)+'</span> · <b>'+esc(u.name)+'</b> <small>'+esc(KIND[u.category]||'update')+' · '+esc(u.installed)+' → '+esc(u.latest)+'</small><p>'+esc(u.why)+link(u.url,u.category)+'</p>';
     const more=(u.reasons||[]).slice(1); if(more.length||(u.quotes||[]).length){h+='<ul>'+more.map(r=>'<li>'+esc(r.text)+'</li>').join('')+(u.quotes||[]).map(q=>'<li><small>From the notes: '+esc(q)+'</small></li>').join('')+'</ul>';}
+    if(u.info) h+='<p><small>'+esc(u.info)+'</small></p>';
     if((u.changes||[]).length) h+='<p><small>What changed (AI summary): '+u.changes.map(x=>'<b>'+esc(x.v)+'</b> '+esc(x.text)).join(' · ')+'</small></p>';
     h+='</div>';});
   if((j.order||[]).length>1){const n={};j.updates.forEach(u=>n[u.repo]=u.name);h+='<p><b>Careful order:</b> '+j.order.map(r=>esc(n[r]||r)).join(' → ')+'</p>';}

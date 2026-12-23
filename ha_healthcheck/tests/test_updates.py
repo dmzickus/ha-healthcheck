@@ -19,7 +19,7 @@ from healthcheck import agent, agent_tools as T, radar_facts, update_rules as R,
 from tests.fake_ha import FakeHA, ago
 
 NOW = time.time()
-RULES_SHA256 = "4300f0b8345ae0084fb428d504c6959154a8d791edc70d7e1289988520406db0"   # same constant in dmzickus/update-radar tests/test_projects.py
+RULES_SHA256 = "22669f4c5759249a329bcf17769f88fcc6e540c912080db2504cd5eba0b8c216"   # same constant in dmzickus/update-radar tests/test_projects.py
 
 GOOD = "### Bug fixes\n- Fix the login loop when a token expires\n- Add a sensor for the filter life\n"
 
@@ -276,7 +276,7 @@ class Live(unittest.TestCase):
         self.assertIsNone(U.notes_text(["x"]))
 
     def test_no_store(self):
-        self.assertIn("No Marketplace", self.check()["error"])
+        self.assertIn("didn't list any updates", self.check()["error"])
 
     def test_junk_fields_never_crash_or_read_safe(self):
         rng = random.Random(4)
@@ -288,6 +288,168 @@ class Live(unittest.TestCase):
             row = U.assess(r, rng.choice([None, "", GOOD, "\x00\x01"]), None, {}, {}, rng.choice(["2026.12.3", None, "junk"]), NOW)
             self.assertIn(row["verdict"], ("safe", "read", "wait"))
             self.assertNotEqual(row["verdict"], "safe")            # no '# tag' layout, so never complete
+
+    # ---------- apps, ESPHome, firmware, Home Assistant itself ----------
+    def other(self, eid, platform, uid, inst, latest, notes=None, device=None, url=None, **attrs):
+        s = self.ha.s
+        s.setdefault("store", {"repos": [], "removed": [], "notes": {}})
+        s["states"][eid] = {"state": "on" if inst != latest else "off", "last_changed": ago(1), "attributes": {
+            "installed_version": inst, "latest_version": latest, "release_url": url, **attrs}}
+        s["registry"].append({"entity_id": eid, "platform": platform, "unique_id": uid, "device_id": (device or {}).get("id"), "disabled_by": None})
+        if device and device not in s.setdefault("devices", []):
+            s["devices"].append(device)
+        if notes:
+            s["store"]["notes"][eid] = notes
+
+    def one(self, now=None, apps=(), **kw):
+        with mock.patch.object(U, "read_apps", lambda: list(apps)):
+            return U.check(self.client, now=now or NOW, subscribed=False, **kw)["updates"][0]
+
+    def test_app_waits_only_when_its_known_to_be_new(self):
+        self.other("update.m", "hassio", "core_matter_server_version_latest", "9.3.0", "9.4.0", "## 9.4.0\n\n- Add support for atomic writes\n", title="Matter Server")
+        r = self.one()
+        self.assertEqual((r["verdict"], r["reasons"][0]["code"], r["name"]), ("read", "age", "Matter Server"))
+        self.assertEqual(self.one(now=NOW + 3 * 86400)["verdict"], "safe")
+        self.other("update.m", "hassio", "core_matter_server_version_latest", "9.3.0", "9.5.0", "## 9.5.0\n\n- Add a new panel for cameras\n\n## 9.4.0\n\n- BREAKING: port moved\n", title="Matter Server")
+        r = self.one(now=NOW + 3 * 86400 + 60)
+        self.assertEqual(r["verdict"], "wait")
+        self.assertIn("First offered here today", r["why"])
+        self.assertIn("breaking", codes(r))                       # found in the version in between
+
+    def test_an_update_home_assistant_has_shown_for_days_isnt_new(self):
+        self.other("update.m", "hassio", "a_version_latest", "1.0", "1.1", "## 1.1\n- Fix the login loop for good\n", title="A")
+        self.ha.s["states"]["update.m"]["last_updated"] = iso(1)
+        self.assertEqual(codes(self.one()), ["age"])
+        self.ha.s["states"]["update.m"]["last_updated"] = iso(4)
+        self.assertEqual(self.one()["verdict"], "safe")
+
+    def test_long_firmware_numbers_compare(self):
+        self.other("update.b", "zha", "z", "0x10013064", "0xf0013065", "Fixes the button dropping off the network.")
+        self.assertEqual(codes(self.one()), ["age"])
+        self.other("update.b", "zha", "z", "0x10013065", "0x10013064", "Fixes the button dropping off the network.")
+        r = self.one()
+        self.assertEqual(r["verdict"], "wait")
+        self.assertIn("(0x10013064) is older than yours (0x10013065)", r["why"])
+
+    def test_app_flags(self):
+        app = {"slug": "x_app", "homeassistant": "2027.1.0", "stage": "experimental", "detached": True, "available": True, "name": "X"}
+        self.other("update.x", "hassio", "x_app_version_latest", "1.0", "1.1", "## 1.1\n- Fix the thing for good\n", title="X")
+        c = codes(self.one(apps=[app]))
+        self.assertTrue({"needs_ha", "removed", "stage"} <= set(c), c)
+
+    ESP = {"id": "d1", "name": "desk-lamp", "name_by_user": "Desk Lamp", "manufacturer": "espressif", "model": "esp32"}
+
+    def esp(self, yaml_text, inst="2026.10.2", latest="2026.12.2", months=("2026.11", "2026.12")):
+        self.other("update.lamp", "esphome", "AA", inst, latest, device=self.ESP, url="https://esphome.io/changelog/", title="ESPHome")
+        d = self.tmp / "cfg" / "esphome"
+        d.mkdir(parents=True, exist_ok=True)
+        if yaml_text:
+            (d / "lamp.yaml").write_text(yaml_text)
+        rel = lambda n, days: {"v": n, "published": iso(days)[:19] + "Z", "usable": True, "breaking": True, "summary": ""}  # noqa: E731
+        self.shared = U.clean_shared({"projects": {"esphome/esphome": {"versions": [rel("2026.12.2", 5), rel("2026.12.1", 9)]}}, "esphome": {
+            m: [{"c": ["remote_base"], "t": f"Remote change {m}"}, {"c": ["nextion", "display"], "t": "Display change"}] for m in months}})
+        with mock.patch.dict("os.environ", {"CONFIG_DIR": str(self.tmp / "cfg")}):
+            return self.one()
+
+    def test_esphome_matches_the_parts_a_device_uses(self):
+        r = self.esp("esphome:\n  name: desk-lamp\nwifi:\n  password: !secret x\nlight:\n  - platform: monochromatic\n")
+        self.assertEqual(r["verdict"], "safe", r)
+        self.assertIn("4 breaking changes on the way, none in parts", r["why"])
+        r = self.esp("substitutions:\n  n: desk-lamp\nesphome:\n  name: ${n}\ndisplay:\n  - platform: nextion\n")
+        self.assertEqual((r["verdict"], r["why"]), ("read", "2 of 4 breaking changes are in parts this device uses."))
+        self.assertEqual(len(r["quotes"]), 2)
+
+    def test_esphome_says_so_when_it_cant_match(self):
+        r = self.esp("esphome:\n  name: desk-lamp\npackages:\n  x: github://a/b\n")
+        self.assertEqual(r["verdict"], "read")
+        self.assertIn("packages from elsewhere", r["why"])
+        (self.tmp / "cfg" / "esphome" / "lamp.yaml").unlink()
+        self.assertIn("wasn't found", self.esp(None)["why"])
+        self.assertIn("no_notes", codes(self.esp(None, months=("2026.12",))))       # November is missing: never Safe
+        self.assertEqual(self.esp(None, inst="2026.12.1")["verdict"], "safe")            # a patch release
+
+    def test_firmware_is_grouped_and_honest(self):
+        bulb = lambda i: {"id": f"b{i}", "name": f"Dylan's bulb {i}", "manufacturer": "Third Reality", "model": "3RCB01057Z"}  # noqa: E731
+        for i in range(3):
+            self.other(f"update.b{i}", "zha", f"z{i}", "0x00000049", "0x0000004a", device=bulb(i))
+        rows = self.check()["updates"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["name"], rows[0]["verdict"], rows[0]["latest"]), ("Third Reality 3RCB01057Z (3 devices)", "read", "0x0000004a"))
+        self.assertIn("no_notes", codes(rows[0]))
+        self.assertNotIn("major", codes(rows[0]))
+        self.assertIn("can't be put back", rows[0]["info"])
+
+    def test_system_parts_use_the_shared_notes_not_the_reboot_box(self):
+        self.other("update.os", "hassio", "home_assistant_os_version_latest", "18.4", "18.5", "<ha-alert alert-type='info'>A reboot is required after install for the update to take effect.</ha-alert>\n")
+        self.assertIn("no_notes", codes(self.one()))
+        v = lambda n, **k: {"v": n, "published": iso(20)[:19] + "Z", "usable": True, "breaking": False, "summary": "", **k}  # noqa: E731
+        self.shared = U.clean_shared({"projects": {"home-assistant/operating-system": {"versions": [v("18.5"), v("18.4")]}}})
+        self.assertEqual(self.one()["verdict"], "safe")
+
+    def test_official_security_fix_isnt_held_back_but_others_are(self):
+        v = lambda n, **k: {"v": n, "published": iso(0.2)[:19] + "Z", "usable": True, "breaking": False, "summary": "", **k}  # noqa: E731
+        self.other("update.sup", "hassio", "home_assistant_supervisor_version_latest", "2026.12.3", "2026.12.4")
+        self.shared = U.clean_shared({"projects": {"home-assistant/supervisor": {"versions": [v("2026.12.4", security=True), v("2026.12.3")]}}})
+        r = self.one()
+        self.assertEqual((r["verdict"], r["reasons"][0]["code"]), ("read", "security_fix"))
+        d = R.decide(item(notes={"1.1.0": GOOD + "- Security fix for CVE-2026-1234"}, age_days=0.2))
+        self.assertEqual((d["verdict"], d["info"]), ("wait", "The notes mention a security fix."))
+
+    def test_home_assistant_itself(self):
+        self.other("update.core", "hassio", "home_assistant_core_version_latest", "2026.11.3", "2026.12.3")
+        ch = {"title": "ZHA thing", "summary": "x", "domains": ["zha"], "kind": "breaking", "applies_if": [], "affects": ""}
+        bundle = {"latest": "2026.12", "versions": {"2026.12": {"channel": "stable", "changes": [ch]}}}
+        with mock.patch("healthcheck.release_alerts.fetch_bundle", return_value=bundle):
+            r = self.one()
+        self.assertEqual(r["verdict"], "read")
+        self.assertIn("1 breaking change hits your setup", " ".join(x["text"] for x in r["reasons"]))
+        reports = {"advice": "Several people say ZHA broke after updating. Waiting for the next patch is the careful choice."}
+        with mock.patch("healthcheck.release_alerts.fetch_bundle", return_value=bundle), mock.patch("healthcheck.known_bugs.check", return_value=reports):
+            r = self.one()
+        self.assertEqual((r["verdict"], r["reasons"][0]["code"]), ("wait", "reports"))
+        with mock.patch("healthcheck.release_alerts.fetch_bundle", side_effect=OSError("offline")):
+            self.assertIn("no_notes", codes(self.one()))
+
+    def test_one_broken_item_never_hides_the_rest(self):
+        self.other("update.m", "hassio", "a_version_latest", "1.0", "1.1", title="A")
+        self.other("update.n", "hassio", "b_version_latest", "1.0", "1.1", title="B")
+        real = U.assess_other
+        with mock.patch.object(U, "assess_other", lambda ha, x, *a: 1 / 0 if x["name"] == "A" else real(ha, x, *a)):
+            rows = self.check()["updates"]
+        self.assertEqual({r["name"]: r["reasons"][0]["code"] for r in rows}["A"], "error")
+        self.assertEqual(len(rows), 2)
+
+    def test_caretaker_holds_back_an_app_that_needs_a_newer_ha(self):
+        self.other("update.one_update", "hassio", "x_version_latest", "1.0", "1.1", "## 1.1\n- Requires Home Assistant 2027.5 or newer\n", title="X", supported_features=29)
+        self.assertIn("Update Radar says wait", self.plan()["result"])
+
+    # ---------- alerts ----------
+    def row(self, verdict, v="1.1", repo="a/one", code="x"):
+        return {"repo": repo, "name": repo + " <b>", "latest": v, "verdict": verdict, "label": R.LABEL[verdict], "why": "Because [x](http://evil).", "reasons": [{"code": code}]}
+
+    def watch(self, *rows, alerts=True, warnings=()):
+        sent, cleared = [], []
+        out = U.watch(result={"updates": list(rows), "warnings": list(warnings), "alerts": alerts}, send=lambda t, m: sent.append(m),
+                      clear=lambda: cleared.append(1), path=self.tmp / "al.json")
+        return out, sent, cleared
+
+    def test_alert_only_when_a_verdict_changes(self):
+        self.assertEqual(self.watch(self.row("wait"))[0], "quiet")                 # first look: just notes
+        self.assertEqual(self.watch(self.row("wait"))[0], "quiet")
+        out, sent, _ = self.watch(self.row("safe"))
+        self.assertEqual(out, "notified")
+        self.assertIn("Wait → **Safe**", sent[0])
+        self.assertNotIn("http", sent[0]); self.assertNotIn("<b>", sent[0])
+        self.assertEqual(self.watch(self.row("safe"))[0], "quiet")                 # once
+        self.assertEqual(self.watch(self.row("wait", v="1.2"))[0], "quiet")        # a new version isn't a change of mind
+        self.assertEqual(self.watch()[2], [1])                                     # all installed: tidy up
+
+    def test_security_warnings_are_never_paid(self):
+        self.watch(self.row("wait"), alerts=False)
+        self.assertEqual(self.watch(self.row("safe"), alerts=False)[0], "quiet")
+        w = {"repo": "b/two", "name": "two", "code": "security", "text": "x"}
+        self.assertEqual(self.watch(alerts=False, warnings=[w])[0], "notified")
+        self.assertEqual(self.watch(alerts=False, warnings=[w])[0], "quiet")
 
     # ---------- what leaves the house ----------
     def test_only_a_plain_get_leaves(self):
@@ -357,8 +519,8 @@ def test_shared_list_is_cleaned():
     b = {"paid_split": "yes", "projects": {"../../x": {"versions": []}, "a/b": {"versions": [
         {"v": "1", "usable": "true", "breaking": 1, "summary": "x" * 999, "min_ha": "<b>", "published": "soon"}, "junk", {"v": 5}]}, "c/d": 3}}
     c = U.clean_shared(b)
-    assert c == {"paid_split": False, "projects": {"a/b": [
-        {"v": "1", "published": None, "usable": False, "breaking": False, "summary": "x" * 240, "min_ha": None}]}}
+    assert c == {"paid_split": False, "esphome": {}, "projects": {"a/b": [
+        {"v": "1", "published": None, "usable": False, "breaking": False, "security": False, "summary": "x" * 240, "min_ha": None}]}}
     for bad in (None, [], {}, {"projects": []}, "x"):
         assert U.clean_shared(bad) is None
 

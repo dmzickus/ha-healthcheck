@@ -24,9 +24,10 @@ notification listing which breaking changes hit *your* setup and what to do, bef
 It downloads only the public release notes and matches them on your machine
 (`healthcheck/release_alerts.py`). Turn it off with the **Release alerts** option.
 
-**Will an update break my setup? (free):** open the app to see **Safe**, **Read this first** or **Wait** for every
-custom integration and dashboard card with an update waiting, with the reason and a link to the notes. It's worked out
-on your machine, and this check never sends which projects you have. Safe isn't a promise: back up first.
+**Will an update break my setup? (free):** open the app to see **Safe**, **Read this first** or **Wait** for
+everything with an update waiting: custom integrations and cards, apps, ESPHome devices, device firmware and Home
+Assistant itself, with the reason and a link to the notes. It's worked out on your machine, and this check never sends
+what you have. Safe isn't a promise: back up first.
 
 ## Caretaker and Caretaker+ (free beta)
 Caretaker is free while it's in beta: [request a key](https://check.spotty-connection.fun/#beta)
@@ -41,8 +42,8 @@ Caretaker is free while it's in beta: [request a key](https://check.spotty-conne
   verified after; a failed check undoes that step and stops the plan; Undo button afterwards. It
   refuses to disable or remove anything an automation, script, scene, helper or dashboard uses.
 - **Safe updating**: "Is it safe to update?" runs Update Radar against your setup, fixes fix-first
-  items before the update, installs with a backup, and compares health afterwards. Custom integrations and cards marked Wait aren't
-  installed unless you say so, and Undo puts their old version back.
+  items before the update, installs with a backup, and compares health afterwards. Anything marked Wait isn't installed
+  unless you say so, and Undo puts the old version of a custom integration or card back.
 - **Problem alerts** (hourly, option `problem_alerts`): an integration stops working, a batch of devices
   goes unavailable, backups stop, the disk fills, a new repair appears. You get a notification and a
   plan; the email only names the kind of problem.

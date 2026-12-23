@@ -108,6 +108,8 @@ class FakeHA:
                 return (True, {"config": copy.deepcopy(cfg)}) if cfg else (False, {"code": "not_found", "message": "Entity not found"})
             if t == "manifest/list":
                 return True, [{"domain": e["domain"], "is_built_in": True} for e in s["entries"]]
+            if t == "config/device_registry/list":
+                return True, copy.deepcopy(s.get("devices", []))
             if t == "config/auth/list":
                 return True, [{"id": "u1", "is_owner": True, "group_ids": ["system-admin"], "system_generated": False}]
             if t in ("marketplace/repositories/list", "marketplace/repositories/removed", "update/release_notes") and "store" in s:

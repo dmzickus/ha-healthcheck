@@ -13,6 +13,12 @@ configuration:
     description: >-
       When a new Home Assistant release comes out, show a notification listing which of its breaking
       changes affect this setup. Matched on this device; only the public release notes are downloaded.
+  update_alerts:
+    name: Update alerts
+    description: >-
+      Twice a day, check the updates you haven't installed yet and show a notification when one changes
+      between Safe, Read this first and Wait. Worked out on this device. Warnings about projects pulled
+      for security reasons are part of this.
   agent_mode:
     name: Caretaker agent approvals
     description: >-

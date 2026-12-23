@@ -19,13 +19,17 @@ downloaded; the matching happens here.
 
 ## Will an update break my setup?
 
-Open the app's page to see every custom integration and dashboard card with an update waiting:
+Open the app's page to see everything with an update waiting: custom integrations and cards, apps, ESPHome
+devices, device firmware, and Home Assistant with its system parts.
 
 - **Safe**: the notes for every version in between were readable, and nothing in them looks like it needs you.
 - **Read this first**: a breaking change, a big version jump, an archived project, or no usable notes.
 - **Wait**: out for less than 2 days, needs a newer Home Assistant, or pulled for security reasons.
 
 It installs nothing, and this check never sends which projects you have. Safe isn't a promise: back up first.
+
+**ESPHome**: breaking changes are matched to the parts each device's YAML uses. **Device firmware** often comes
+without notes, so expect Read this first. **Update alerts** (on by default) tell you when a verdict changes.
 
 ## Known problems
 
@@ -62,6 +66,7 @@ Paste your key into **Configuration → caretaker_key** and restart the app. The
 | `caretaker_key` | Your key from the welcome email. |
 | `agent_mode` | `plan` (approve the whole plan, default), `step` (approve each step), `auto_safe` (plans made only of backups and reloads run on their own). |
 | `problem_alerts` | Hourly check for new problems: you get a notification and a plan to approve. |
+| `update_alerts` | Notification when an update you haven't installed changes between Safe, Read this first and Wait. |
 | `release_alerts` | Notification about breaking changes before you update. |
 
 ### Privacy

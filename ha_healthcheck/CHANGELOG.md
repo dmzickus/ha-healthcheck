@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.0
+
+- **Will an update break my setup?** now covers everything with an update waiting: apps, ESPHome devices, device firmware, Home Assistant, its operating system and Supervisor, next to custom integrations and cards.
+- ESPHome: breaking changes are matched to the parts each device's YAML uses. The YAML is read here and never sent.
+- New **Update alerts** option (on by default): one notification when an update you haven't installed changes between Safe, Read this first and Wait, or a project is pulled for security.
+- Security fixes from Home Assistant and ESPHome themselves aren't held back for being new.
+- Caretaker holds back any update marked Wait, not only custom ones.
+
 ## 0.12.0
 
 - New: **Ideas for your setup.** Suggests automations, scripts, light groups, combined sensors and dashboard sections your home looks ready for, with YAML to paste. Plain rules on your device: no AI, nothing sent. "Build this for me" hands it to Caretaker+, which shows you a plan first.

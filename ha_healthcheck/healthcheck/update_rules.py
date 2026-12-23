@@ -1,4 +1,4 @@
-"""Update Radar for custom integrations and dashboard cards: Safe / Read this first / Wait.
+"""Update Radar for everything Home Assistant can update: Safe / Read this first / Wait.
 
 The one copy of these rules. dmzickus/ha-healthcheck vendors this file byte for byte as
 ha_healthcheck/healthcheck/update_rules.py; a test in each repo pins its SHA-256, so changing
@@ -6,12 +6,14 @@ one without the other fails. Pure standard library: no network, no clock, no AI.
 
 Release notes are untrusted text. What they say can only make a verdict stricter: every rule that
 reads them adds a reason to wait or read. "Safe" needs readable notes for every version in between
-AND no reason from anywhere, and text that claims to be safe counts for nothing.
+AND no reason from anywhere, and text that claims to be safe counts for nothing. One exception, for
+Home Assistant's and ESPHome's own releases only: a security fix turns "too new" into "read this first",
+because waiting is the bigger risk.
 """
 import re
 import unicodedata
 
-RULES_VERSION = 1
+RULES_VERSION = 2
 FRESH_DAYS = 2          # younger than this: let other people find the bugs
 ABANDONED_DAYS = 365    # no activity for this long
 MAX_NOTES = 200_000     # characters looked at; longer notes count as incomplete
@@ -76,6 +78,8 @@ _BREAKING = [re.compile(p, re.I) for p in (
     r"\bknown (?:bug|issue|problem)s?\b|\bdo not (?:update|upgrade|install)\b|\bdon't (?:update|upgrade|install)\b",
 )]
 _WARN_SIGN = "\u26a0"
+_SECURITY = re.compile(r"\bsecurity (?:fix|issue|vulnerab|update|patch|advisor|problem|release|bug)|\bvulnerabilit|\bCVE-\d{4}|\bGHSA-", re.I)
+_ALERT = re.compile(r"<ha-alert\b[^>]{0,200}>.{0,2000}?</ha-alert>", re.S)      # Home Assistant's own boxes, not the project's words
 _MIN_HA = [re.compile(p, re.I) for p in (
     r"\brequires?\b[^.\n]{0,40}?\b(?:home[ -]?assistant|ha)\b(?: core)?(?: version)?\s*[:>=v ]{0,5}\s*(20\d\d\.\d{1,2}(?:\.\d{1,2})?)",
     r"\bmin(?:imum|imal)?\b[^.\n]{0,40}?\b(?:home[ -]?assistant|ha)\b[^0-9\n]{0,30}(20\d\d\.\d{1,2}(?:\.\d{1,2})?)",
@@ -126,12 +130,12 @@ def plain(line: str) -> str:
 
 def read_notes(text) -> dict:
     """What the rules take from one release's notes: usable, breaking lines, minimum HA version, oddities."""
-    out = {"usable": False, "breaking": [], "min_ha": None, "odd": False, "foreign": False, "cut": False}
+    out = {"usable": False, "breaking": [], "min_ha": None, "odd": False, "foreign": False, "cut": False, "security": False}
     if not isinstance(text, str) or not text.strip():
         return out
     if len(text) > MAX_NOTES:
         text, out["cut"] = text[:MAX_NOTES], True
-    text = _fold(_COMMENT.sub(" ", text.replace("\r\n", "\n").replace("\r", "\n")))
+    text = _fold(_COMMENT.sub(" ", _ALERT.sub(" ", text.replace("\r\n", "\n").replace("\r", "\n"))))
     under, words, useful, need = None, [], 0, None
     for raw in text.split("\n"):
         if len(raw) > MAX_LINE:
@@ -154,6 +158,7 @@ def read_notes(text) -> dict:
                 continue
         elif under is not None and not harmless and re.sub(r"\W", "", line).lower() not in ("none", "na", "no", "nothing"):
             hit = True
+        out["security"] = out["security"] or bool(_SECURITY.search(line))
         if hit and len(out["breaking"]) < 8:
             out["breaking"].append(line if len(line) <= 200 else line[:199].rstrip() + "\u2026")
         for p in _MIN_HA:
@@ -202,6 +207,42 @@ def has_every_section(text, latest) -> bool:
     return isinstance(text, str) and bool(re.match(r"\s*# " + re.escape(str(latest)) + r"(?:\s{2}- |\s*\n|\s*$)", text))
 
 
+def split_changelog(text, latest, installed) -> tuple:
+    """An app's changelog ('## 1.2.0' headings, newest first) -> ({version: body} after `installed` up to `latest`, complete).
+
+    Complete means nothing in between can be missing: the installed version's own heading (or an older one) is there,
+    or `latest` is simply the next version. Some apps only ship their newest entry.
+    """
+    text = text if isinstance(text, str) else ""
+    out, cur, reached = {}, None, False
+    for line in text.replace("\r\n", "\n").split("\n"):
+        m = re.match(r"\s{0,3}#{1,4}\s*\[?[vV]?(\d+(?:\.\d+)+[\w.+-]*)\]?", line)
+        if m:
+            v = m.group(1)
+            if installed and cmp_versions(v, installed) in (0, -1):
+                cur, reached = None, True
+            else:
+                cur = v if cmp_versions(v, latest) in (0, -1) else None
+                if cur is not None:
+                    out.setdefault(cur, "")
+        elif cur is not None:
+            out[cur] += line + "\n"
+    if not out:
+        return ({str(latest): text} if text.strip() and not reached else {}), False
+    return out, reached or len(out) > 1 or next_version(installed, latest)
+
+
+def next_version(old, new) -> bool:
+    """1.4.2 -> 1.4.3, 1.5.0 or 2.0.0: looks like the next one. (A skipped patch would have its own heading in a normal changelog.)"""
+    x, y = vtuple(old), vtuple(new)
+    if not x or not y:
+        return False
+    n = max(len(x), len(y))
+    x, y = x + (0,) * (n - len(x)), y + (0,) * (n - len(y))
+    i = next((i for i in range(n) if x[i] != y[i]), None)
+    return i is not None and y[i] == x[i] + 1 and not any(y[i + 1:]) and not (i < n - 1 and x[0] >= 2000 and i == 0)
+
+
 # ---------- the verdict ----------
 def decide(item: dict) -> dict:
     """One pending update -> {verdict, label, why, reasons:[{level, code, text}]}.
@@ -216,6 +257,11 @@ def decide(item: dict) -> dict:
           idle_days                  days since the project last changed; None = unknown
           removed                    {"type": "critical"|other, "reason": str} if the Marketplace dropped it
           pending_restart, commits   waiting for a restart; follows commits, not releases
+          extra [(level, code, text)]  reasons found elsewhere (breaking changes matched to this setup)
+          first_seen                 True if age_days counts from when it was first offered here
+          age_optional               True if nothing hints that it's new when age_days is None
+          no_major                   the first number means nothing (device firmware builds)
+          official                   published by Home Assistant or ESPHome themselves (see the security exception)
     """
     why = []
 
@@ -248,10 +294,16 @@ def decide(item: dict) -> dict:
         add(WAIT, "needs_ha", "Home Assistant says this version doesn't support your Home Assistant yet.")
 
     age = item.get("age_days")
-    if age is None:
+    fixes = any(f.get("security") for f in seen.values())
+    if fixes and item.get("official"):
+        add(READ, "security_fix", "It fixes a security problem, so don't put this one off.")
+    elif age is None and item.get("age_optional"):
+        add(READ, "age", "Can't tell how long this version has been out. It settles once it's been on offer here for 2 days.")
+    elif age is None:
         add(WAIT, "new", "The project changed in the last few days, so this version may be brand new.")
     elif age < FRESH_DAYS:
-        add(WAIT, "new", f"Released {'today' if age < 1 else 'yesterday'}. Give it {FRESH_DAYS} days so others find the bugs first.")
+        first = "First offered here" if item.get("first_seen") else "Released"
+        add(WAIT, "new", f"{first} {'today' if age < 1 else 'yesterday'}. Give it {FRESH_DAYS} days so others find the bugs first.")
 
     if removed and removed.get("type") != "critical":
         if re.search(r"archiv", str(removed.get("reason") or ""), re.I):
@@ -264,7 +316,9 @@ def decide(item: dict) -> dict:
         v = breaking[0][0]
         more = f" ({len(breaking)} lines to read)" if len(breaking) > 1 else ""
         add(READ, "breaking", f"The {v} notes mention a change that may need something from you{more}.")
-    if major_jump(installed, latest):
+    for level, code, text in item.get("extra") or []:
+        add(level, code, text)
+    if major_jump(installed, latest) and not item.get("no_major"):
         add(READ, "major", f"Big version jump ({installed} to {latest}).")
     if is_prerelease(latest):
         add(READ, "prerelease", f"{latest} is a test version.")
@@ -295,9 +349,10 @@ def decide(item: dict) -> dict:
         n = len(seen)
         text = "Checked the notes" + (f" of all {n} versions" if n > 1 else "") + "; nothing in them looks like it needs you."
         why.append({"level": SAFE, "code": "ok", "text": text})
-    why.sort(key=lambda r: -_RANK[r["level"]])
+    why.sort(key=lambda r: (-_RANK[r["level"]], r["code"] == "age"))     # "can't tell how old" is the least useful thing to lead with
     return {"verdict": verdict, "label": LABEL[verdict], "why": why[0]["text"], "reasons": why,
-            "quotes": [f"{v}: {b}" for v, b in breaking[:5]], "min_ha": need if vtuple(need) else None}
+            "info": "The notes mention a security fix." if fixes and not item.get("official") else None,
+            "quotes": [f"{v}: {b.rstrip(' (')}" for v, b in breaking[:5]], "min_ha": need if vtuple(need) else None}
 
 
 def standing(item: dict) -> list[dict]:
@@ -316,8 +371,11 @@ def standing(item: dict) -> list[dict]:
     return out
 
 
+_ORDER = {"plugin": 0, "theme": 0, "template": 0, "integration": 1, "app": 2, "esphome": 3, "device": 4, "supervisor": 5, "os": 6, "core": 7}
+
+
 def update_order(rows: list[dict]) -> list[str]:
-    """A careful order: Safe ones first (integrations last, they can take entities down), then ones to read. Never Wait."""
+    """A careful order: Safe before Read this first, small things before big ones, Home Assistant itself last. Never Wait."""
     ok = [r for r in rows if r["verdict"] != WAIT]
-    ok.sort(key=lambda r: (_RANK[r["verdict"]], r.get("category") == "integration", str(r.get("name") or "").lower()))
+    ok.sort(key=lambda r: (_RANK[r["verdict"]], _ORDER.get(r.get("category"), 4), str(r.get("name") or "").lower()))
     return [r["repo"] for r in ok]
